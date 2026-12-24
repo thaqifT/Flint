@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56" fill="none">
+  <defs>
+    <linearGradient id="tile" x1="10" y1="5" x2="46" y2="52" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E1E6EF"/>
+    </linearGradient>
+    <linearGradient id="pill" x1="13" y1="22" x2="42" y2="37" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#D6DFEE" stop-opacity="0.85"/>
+    </linearGradient>
+    <linearGradient id="sparkle" x1="35" y1="11" x2="45" y2="23" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B4559"/>
+      <stop offset="1" stop-color="#141924"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.25" y="1.25" width="53.5" height="53.5" rx="15.75" fill="url(#tile)"/>
+  <rect x="1.75" y="1.75" width="52.5" height="52.5" rx="15.25" stroke="#BEC8D8" stroke-opacity="0.6" stroke-width="1.5"/>
+  <rect x="11.5" y="23" width="31" height="15" rx="7.5" fill="url(#pill)" stroke="#252C3B" stroke-width="1.8"/>
+  <path d="M17.5 30.5h9" stroke="#252C3B" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.5"/>
+  <path d="M20 26.8c2.6-1.1 5.4-1.3 8.2-0.7" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.95"/>
+  <path d="M40 11L41.6 15.4L46 17L41.6 18.6L40 23L38.4 18.6L34 17L38.4 15.4L40 11Z" fill="url(#sparkle)"/>
+</svg>

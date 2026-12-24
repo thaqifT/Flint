@@ -1,28 +1,80 @@
 <p align="center">
-  <img src="assets/flint_icon.svg" width="112" height="112" alt="Flint app icon">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/banner-dark.webp">
+    <img src="assets/readme/banner-light.webp" width="100%" alt="Flint — a fast, quiet browser for macOS">
+  </picture>
 </p>
-
-<h1 align="center">Flint</h1>
 
 <p align="center">
-  A fast, quiet browser for macOS.<br>
-  <sub>Native AppKit chrome · WebKit pages · Nothing in the way.</sub>
+  <img src="https://img.shields.io/badge/macOS-26%2B-1B212E?style=flat-square&labelColor=3B4559&logo=apple&logoColor=white" alt="macOS 26 or later">
+  <img src="https://img.shields.io/badge/Rust-2024-1B212E?style=flat-square&labelColor=3B4559&logo=rust&logoColor=white" alt="Rust 2024">
+  <img src="https://img.shields.io/badge/Engine-WKWebView-1B212E?style=flat-square&labelColor=3B4559" alt="WebKit engine">
 </p>
 
----
+<p align="center">
+  <a href="#why-flint">Why Flint</a> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
+  <a href="#keyboard-shortcuts">Shortcuts</a> &nbsp;·&nbsp;
+  <a href="#project-layout">Project layout</a>
+</p>
 
-Flint wraps a native `WKWebView` in hand-built AppKit chrome and Liquid Glass. It is one small Rust binary — no Electron, CEF, Tauri, web UI, private WebKit APIs or feature flags — so pages render with Safari's engine while the browser around them stays out of the way.
+**Flint** wraps a native `WKWebView` in hand-built AppKit chrome and Liquid Glass. It is one small Rust binary — no Electron, CEF, Tauri, embedded web UI, private WebKit APIs, or feature flags — so pages render with Safari's engine while the browser around them stays out of the way.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/browser-dark.webp">
+    <img src="assets/readme/browser-light.webp" width="100%" alt="Flint showing a vertical Liquid Glass tab sidebar beside the Swift website">
+  </picture>
+</p>
+
+<p align="center"><sub>Liquid Glass chrome, a vertical tab sidebar, and real WebKit pages — in light and dark appearance.</sub></p>
 
 ## Why Flint
 
-- **Native from top to bottom.** Rust, AppKit and the system WebKit engine. Tabs are real AppKit views, and dialogs and Settings are native.
-- **Quiet Liquid Glass.** A floating glass header, active-tab glass and centered address pill. Spring motion runs only while something is moving, then stops. Reduce Motion and Reduce Transparency are respected.
-- **Fast by default.** KVO drives title, URL, progress and back/forward state instead of polling. Restored tabs load lazily, and an idle window schedules no periodic UI work.
-- **Made for everyday browsing.** Persistent logins and cookies, session restore, history, bookmarks, downloads, a conservative content blocker with per-site exceptions, find in page, printing, zoom and two-finger swipe navigation.
+<table width="100%">
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/features/native.svg" width="44" height="44" alt=""><br><br>
+      <strong>Native from top to bottom</strong><br>
+      <sub>Rust, AppKit, and the system WebKit engine. Real AppKit tabs, native dialogs, and a proper macOS Settings window.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/features/glass.svg" width="44" height="44" alt=""><br><br>
+      <strong>Quiet Liquid Glass</strong><br>
+      <sub>A floating glass header, active-tab glass, and centered address pill. Motion settles when idle, and Reduce Motion and Reduce Transparency are respected.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/features/fast.svg" width="44" height="44" alt=""><br><br>
+      <strong>Fast by default</strong><br>
+      <sub>KVO keeps title, URL, progress, and navigation state in sync — no polling. Restored tabs load lazily, and an idle window schedules no periodic UI work.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/features/everyday.svg" width="44" height="44" alt=""><br><br>
+      <strong>Made for every day</strong><br>
+      <sub>Session restore, history, bookmarks, downloads, find in page, printing, zoom, and swipe navigation. Cookies and logins persist between launches.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/features/blocker.svg" width="44" height="44" alt=""><br><br>
+      <strong>Calmer content blocking</strong><br>
+      <sub>A conservative blocker is on by default. Toggle it per site from the address pill, and review exceptions in Settings.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/features/tabs.svg" width="44" height="44" alt=""><br><br>
+      <strong>Tabs, your way</strong><br>
+      <sub>Horizontal tabs or a full-height sidebar on the left or right, plus tab overview with search (<code>⇧⌘\</code>).</sub>
+    </td>
+  </tr>
+</table>
 
-## Run
+> **Small on purpose.** WebKit renders the page, AppKit draws the browser, and Flint stays out of the way.
 
-Requires macOS 26 or later.
+## Quick start
+
+Requires **macOS 26 or later** and a Rust toolchain (edition 2024).
 
 ```sh
 git clone https://github.com/thaqifT/Flint.git
@@ -31,14 +83,17 @@ cd Flint
 open Flint.app
 ```
 
-Or run straight from Cargo:
+`bundle.sh` builds the release binary, creates `Flint.app`, and ad-hoc signs it for local use. To run straight from Cargo instead:
 
 ```sh
 cargo run --release
 ```
 
+## Keyboard shortcuts
+
 <details>
-<summary>Keyboard shortcuts</summary>
+<summary><strong>Show shortcuts</strong></summary>
+<br>
 
 | Action | Shortcut |
 | --- | --- |
@@ -49,6 +104,7 @@ cargo run --release
 | Reload / stop | `⌘R` / `⌘.` |
 | Back / forward | `⌘[` / `⌘]` |
 | Find in page | `⌘F` |
+| Find next / previous | `⌘G` / `⇧⌘G` |
 | Bookmark page | `⌘D` |
 | Tab overview | `⇧⌘\` |
 | Downloads | `⌥⌘L` |
@@ -59,11 +115,15 @@ cargo run --release
 
 </details>
 
+## Project layout
+
 <details>
-<summary>Project layout</summary>
+<summary><strong>Show source map</strong></summary>
+<br>
 
 ```text
 src/
+  main.rs             app entry point, NSApplication and menu wiring
   app.rs              window, tabs, actions, layout, KVO and chrome sync
   chrome.rs           glass chrome, tab strip, address pill, start page, overview
   fx.rs               pointer effects, analytic springs and idle-aware timers
@@ -85,6 +145,7 @@ assets/
   flint_icon.svg      app icon source
   AppIcon.icns        generated macOS icon
   blocker.json        content-blocker rules
+  readme/             README banner, screenshots and feature icons
 scripts/
   bundle.sh           builds and ad-hoc signs Flint.app
   make_icon.swift     generates AppIcon.icns from the SVG source
@@ -94,5 +155,5 @@ scripts/
 
 <p align="center">
   <sub>Rust · AppKit · WKWebView · macOS 26+</sub><br>
-  Built by Thaqif · <a href="https://github.com/thaqifT">@thaqifT</a>
+  <sub>Built by Thaqif · <a href="https://github.com/thaqifT">@thaqifT</a></sub>
 </p>

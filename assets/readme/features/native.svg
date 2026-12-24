@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56" fill="none">
+  <defs>
+    <linearGradient id="tile" x1="10" y1="5" x2="46" y2="52" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E1E6EF"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="16" y1="15" x2="40" y2="41" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B4559"/>
+      <stop offset="0.55" stop-color="#252C3B"/>
+      <stop offset="1" stop-color="#121722"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.25" y="1.25" width="53.5" height="53.5" rx="15.75" fill="url(#tile)"/>
+  <rect x="1.75" y="1.75" width="52.5" height="52.5" rx="15.25" stroke="#BEC8D8" stroke-opacity="0.6" stroke-width="1.5"/>
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M28 15C29.17 22.76 33.24 26.83 41 28C33.24 29.17 29.17 33.24 28 41C26.83 33.24 22.76 29.17 15 28C22.76 26.83 26.83 22.76 28 15ZM28 22.4C28.59 25.74 30.26 27.41 33.6 28C30.26 28.59 28.59 30.26 28 33.6C27.41 30.26 25.74 28.59 22.4 28C25.74 27.41 27.41 25.74 28 22.4Z" fill="url(#spark)"/>
+</svg>

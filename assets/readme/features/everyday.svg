@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56" fill="none">
+  <defs>
+    <linearGradient id="tile" x1="10" y1="5" x2="46" y2="52" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E1E6EF"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="23" y1="24" x2="34" y2="38" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B4559"/>
+      <stop offset="1" stop-color="#141924"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.25" y="1.25" width="53.5" height="53.5" rx="15.75" fill="url(#tile)"/>
+  <rect x="1.75" y="1.75" width="52.5" height="52.5" rx="15.25" stroke="#BEC8D8" stroke-opacity="0.6" stroke-width="1.5"/>
+  <rect x="11.5" y="14" width="33" height="28" rx="7" fill="#FFFFFF" fill-opacity="0.55" stroke="#252C3B" stroke-width="1.8"/>
+  <path d="M11.5 21.5H44.5" stroke="#252C3B" stroke-width="1.8"/>
+  <circle cx="17" cy="17.75" r="1.25" fill="#252C3B"/>
+  <circle cx="21.5" cy="17.75" r="1.25" fill="#252C3B"/>
+  <path d="M28 24L29.75 28.25L34 30L29.75 31.75L28 36L26.25 31.75L22 30L26.25 28.25L28 24Z" fill="url(#spark)"/>
+</svg>
