@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <!-- Studio porcelain / satin aluminum background -->
+    <radialGradient id="studioBg" cx="42%" cy="22%" r="82%" fx="42%" fy="22%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="52%" stop-color="#F1F3F7" />
+      <stop offset="100%" stop-color="#DCE1EA" />
+    </radialGradient>
+
+    <!-- Faceted machined obsidian / anodized slate planes -->
+    <linearGradient id="facetTL" x1="224" y1="224" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B4559" />
+      <stop offset="100%" stop-color="#252C3B" />
+    </linearGradient>
+    <linearGradient id="facetTR" x1="512" y1="224" x2="800" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2B3344" />
+      <stop offset="100%" stop-color="#1B212E" />
+    </linearGradient>
+    <linearGradient id="facetBL" x1="224" y1="512" x2="512" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#202634" />
+      <stop offset="100%" stop-color="#141924" />
+    </linearGradient>
+    <linearGradient id="facetBR" x1="512" y1="512" x2="800" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#161B26" />
+      <stop offset="100%" stop-color="#0D1017" />
+    </linearGradient>
+
+    <!-- Subtle top-left specular edge highlight -->
+    <linearGradient id="rimHighlight" x1="224" y1="224" x2="720" y2="720" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.38" />
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+
+    <!-- Tensioned 4-point spark silhouette with hollow core -->
+    <clipPath id="sparkClip">
+      <path
+        fill-rule="evenodd"
+        clip-rule="evenodd"
+        d="M512 224 C538 396, 628 486, 800 512 C628 538, 538 628, 512 800 C486 628, 396 538, 224 512 C396 486, 486 396, 512 224 Z M512 388 C499 462, 462 499, 388 512 C462 525, 499 562, 512 636 C525 562, 562 525, 636 512 C562 499, 525 462, 512 388 Z"
+      />
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed background -->
+  <rect width="1024" height="1024" fill="url(#studioBg)" />
+
+  <!-- Four machined facet planes clipped to the tensioned spark -->
+  <g clip-path="url(#sparkClip)">
+    <polygon points="512,512 512,200 200,200 200,512" fill="url(#facetTL)" />
+    <polygon points="512,512 512,200 824,200 824,512" fill="url(#facetTR)" />
+    <polygon points="512,512 200,512 200,824 512,824" fill="url(#facetBL)" />
+    <polygon points="512,512 824,512 824,824 512,824" fill="url(#facetBR)" />
+  </g>
+
+  <!-- Crisp machined top-left bevel sheen -->
+  <path
+    d="M224 512 C396 486, 486 396, 512 224 C538 396, 628 486, 800 512"
+    stroke="url(#rimHighlight)"
+    stroke-width="2"
+    stroke-linecap="round"
+  />
+</svg>
