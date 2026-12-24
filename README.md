@@ -6,6 +6,8 @@
 </p>
 
 <p align="center">
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Version-1.0.0-1B212E?style=flat-square&labelColor=3B4559" alt="Version 1.0.0"></a>
+  <img src="https://img.shields.io/badge/Status-STABLE-1B212E?style=flat-square&labelColor=3B4559" alt="Stable release">
   <img src="https://img.shields.io/badge/macOS-26%2B-1B212E?style=flat-square&labelColor=3B4559&logo=apple&logoColor=white" alt="macOS 26 or later">
   <img src="https://img.shields.io/badge/Rust-2024-1B212E?style=flat-square&labelColor=3B4559&logo=rust&logoColor=white" alt="Rust 2024">
   <img src="https://img.shields.io/badge/Engine-WKWebView-1B212E?style=flat-square&labelColor=3B4559" alt="WebKit engine">
@@ -18,7 +20,7 @@
   <a href="#project-layout">Project layout</a>
 </p>
 
-**Flint** wraps a native `WKWebView` in hand-built AppKit chrome and Liquid Glass. It is one small Rust binary — no Electron, CEF, Tauri, embedded web UI, private WebKit APIs, or feature flags — so pages render with Safari's engine while the browser around them stays out of the way.
+**Flint 1.0.0** is a stable, fast, quiet browser for macOS. It wraps a native `WKWebView` in hand-built AppKit chrome and Liquid Glass — one small Rust binary with no Electron, CEF, Tauri, embedded web UI, private WebKit APIs, or feature flags — so pages render with Safari's engine while the browser around them stays out of the way.
 
 <p align="center">
   <picture>
@@ -116,6 +118,7 @@ cargo run --release
 <br>
 
 ```text
+CHANGELOG.md          release history
 src/
   main.rs             app entry point, NSApplication and menu wiring
   app.rs              window, tabs, actions, layout, KVO and chrome sync
@@ -148,6 +151,6 @@ scripts/
 </details>
 
 <p align="center">
-  <sub>Rust · AppKit · WKWebView · macOS 26+</sub><br>
+  <sub>Flint 1.0.0 · Stable · Rust · AppKit · WKWebView · macOS 26+</sub><br>
   <sub>Built by Thaqif · <a href="https://github.com/thaqifT">@thaqifT</a></sub>
 </p>
