@@ -34,37 +34,31 @@
 <table width="100%">
   <tr>
     <td width="50%" valign="top">
-      <img src="assets/readme/features/native.svg" width="44" height="44" alt=""><br><br>
-      <strong>Native from top to bottom</strong><br>
+      <img src="assets/readme/features/native.svg" width="38" height="38" align="absmiddle" alt="">&nbsp;&nbsp;<strong>Native from top to bottom</strong><br>
       <sub>Rust, AppKit, and the system WebKit engine. Real AppKit tabs, native dialogs, and a proper macOS Settings window.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="assets/readme/features/glass.svg" width="44" height="44" alt=""><br><br>
-      <strong>Quiet Liquid Glass</strong><br>
+      <img src="assets/readme/features/glass.svg" width="38" height="38" align="absmiddle" alt="">&nbsp;&nbsp;<strong>Quiet Liquid Glass</strong><br>
       <sub>A floating glass header, active-tab glass, and centered address pill. Motion settles when idle, and Reduce Motion and Reduce Transparency are respected.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="assets/readme/features/fast.svg" width="44" height="44" alt=""><br><br>
-      <strong>Fast by default</strong><br>
+      <img src="assets/readme/features/fast.svg" width="38" height="38" align="absmiddle" alt="">&nbsp;&nbsp;<strong>Fast by default</strong><br>
       <sub>KVO keeps title, URL, progress, and navigation state in sync — no polling. Restored tabs load lazily, and an idle window schedules no periodic UI work.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="assets/readme/features/everyday.svg" width="44" height="44" alt=""><br><br>
-      <strong>Made for every day</strong><br>
+      <img src="assets/readme/features/everyday.svg" width="38" height="38" align="absmiddle" alt="">&nbsp;&nbsp;<strong>Made for every day</strong><br>
       <sub>Session restore, history, bookmarks, downloads, find in page, printing, zoom, and swipe navigation. Cookies and logins persist between launches.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="assets/readme/features/blocker.svg" width="44" height="44" alt=""><br><br>
-      <strong>Calmer content blocking</strong><br>
+      <img src="assets/readme/features/blocker.svg" width="38" height="38" align="absmiddle" alt="">&nbsp;&nbsp;<strong>Calmer content blocking</strong><br>
       <sub>A conservative blocker is on by default. Toggle it per site from the address pill, and review exceptions in Settings.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="assets/readme/features/tabs.svg" width="44" height="44" alt=""><br><br>
-      <strong>Tabs, your way</strong><br>
+      <img src="assets/readme/features/tabs.svg" width="38" height="38" align="absmiddle" alt="">&nbsp;&nbsp;<strong>Tabs, your way</strong><br>
       <sub>Horizontal tabs or a full-height sidebar on the left or right, plus tab overview with search (<code>⇧⌘\</code>).</sub>
     </td>
   </tr>
