@@ -13,7 +13,7 @@ All notable changes to Flint are recorded here. Flint follows [Semantic Versioni
 ### Changed
 
 - Redesigned the Settings window as a fixed two-column System Settings-style layout, with a translucent sidebar for General, Content Blocker, and Browsing Data, grouped detail cards, SF Symbol row icons, native switches, an exceptions editor with placeholder and unsaved/saved status, contextual browsing-data feedback, and a clearly marked destructive Clear All action.
-- Redesigned failed-navigation pages as a minimal Chrome-inspired error screen with native Apple typography and system colors: a flat left-aligned layout with a quiet document glyph, concise message, escaped URL, short hint, and a clear retry action, adapting to light and dark appearance.
+- Redesigned failed-navigation pages as a minimal Chrome-inspired error screen with native Apple typography and system colors: a flat centered layout with a restrained icon badge, balanced hierarchy, concise message, escaped URL, short hint, and a prominent retry action, adapting to light and dark appearance.
 - Restyled start-page favorites as desktop app icons: larger rounded favicon tiles with soft shadows and names underneath, no surrounding cards, centered final rows, automatic favicon discovery for bookmarked sites before first visit, and accent-letter fallbacks when no favicon is available.
 - Cleaned up the menu bar: removed duplicate Help entries, duplicate Next/Previous Tab pairs, the single-window `Cycle Through Windows` item, and the `Select Tab 1–8` / `Last Tab` entries (`⌘1`–`⌘9`). Tab switching stays on `⌃Tab` / `⌃⇧Tab` and Tab Overview.
 

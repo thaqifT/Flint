@@ -55,7 +55,7 @@ pub fn decode_retry_target(raw: &str) -> Option<String> {
 
 /// Minimal failed-navigation page inspired by Chrome's plain error layout
 /// and refined with native Apple typography and system colors. Content is a
-/// single left-aligned column on a flat adaptive surface: a quiet line glyph,
+/// single centered column on a flat adaptive surface: a quiet line glyph,
 /// concise copy, the failed URL, and one Retry action. No ambient fields,
 /// glass cards, scripts, or privileged APIs. Follows the system light/dark
 /// appearance via `color-scheme`. The Retry button is a `flint-retry:` link
@@ -92,12 +92,12 @@ pub fn error_page(url: &str, detail: &str) -> String {
         ""
     } else {
         r#"
-  .actions { margin: 26px 0 0; }
+  .actions { margin: 28px 0 0; }
   a.retry {
     display: inline-flex; align-items: center; justify-content: center;
-    min-width: 104px; height: 36px; padding: 0 20px; border-radius: 999px;
+    min-width: 148px; height: 44px; padding: 0 26px; border-radius: 999px;
     background: var(--button-bg); color: var(--button-text); text-decoration: none;
-    font-size: 14px; font-weight: 590; letter-spacing: -0.01em;
+    font-size: 15px; font-weight: 600; letter-spacing: -0.012em;
     -webkit-user-select: none; user-select: none;
     transition: background-color 120ms ease, transform 120ms ease;
   }
@@ -121,8 +121,10 @@ pub fn error_page(url: &str, detail: &str) -> String {
     color-scheme: light dark;
     --bg: #f5f5f7;
     --text: #1d1d1f;
-    --secondary: #636366;
-    --icon: #7c7c82;
+    --secondary: #6e6e73;
+    --icon: #6e6e73;
+    --icon-bg: rgba(0, 0, 0, .045);
+    --icon-border: rgba(0, 0, 0, .06);
     --button-bg: #0071e3;
     --button-bg-hover: #0077ed;
     --button-bg-active: #0068d1;
@@ -134,17 +136,20 @@ pub fn error_page(url: &str, detail: &str) -> String {
       --bg: #1c1c1e;
       --text: #f5f5f7;
       --secondary: #a1a1a6;
-      --icon: #8e8e93;
-      --button-bg-hover: #0a7cf0;
-      --button-bg-active: #0062c4;
+      --icon: #a1a1a6;
+      --icon-bg: rgba(255, 255, 255, .065);
+      --icon-border: rgba(255, 255, 255, .075);
+      --button-bg: #0a84ff;
+      --button-bg-hover: #1a8fff;
+      --button-bg-active: #0077ed;
     }}
   }}
   * {{ box-sizing: border-box; }}
   html, body {{ min-height: 100%; margin: 0; }}
   body {{
     min-height: 100vh;
-    display: flex; align-items: flex-start; justify-content: flex-start;
-    padding: clamp(120px, 18vh, 168px) clamp(28px, 6vw, 72px) 56px;
+    display: flex; align-items: center; justify-content: center;
+    padding: 56px clamp(28px, 6vw, 72px);
     background: var(--bg);
     color: var(--text);
     font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
@@ -152,46 +157,58 @@ pub fn error_page(url: &str, detail: &str) -> String {
   }}
   .error {{
     width: 100%;
-    max-width: 560px;
-    text-align: left;
+    max-width: 480px;
+    text-align: center;
   }}
   .glyph {{
     display: block;
-    width: 38px; height: 38px;
-    margin: 0 0 22px;
+    width: 80px; height: 80px;
+    padding: 14px;
+    margin: 0 auto 24px;
+    border: 1px solid var(--icon-border);
+    border-radius: 23px;
+    background: var(--icon-bg);
     color: var(--icon);
   }}
   h1 {{
     margin: 0;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
-    font-size: 28px; font-weight: 600; line-height: 1.16;
-    letter-spacing: -0.024em;
+    font-size: 32px; font-weight: 600; line-height: 1.14;
+    letter-spacing: -0.028em;
+    text-wrap: balance;
   }}
   .detail {{
-    margin: 12px 0 0;
-    font-size: 15px; font-weight: 500; line-height: 1.45;
-    letter-spacing: -0.01em;
+    margin: 14px 0 0;
+    font-size: 16.5px; font-weight: 500; line-height: 1.4;
+    letter-spacing: -0.012em;
     color: var(--text);
+    text-wrap: balance;
   }}
   .url {{
-    margin: 10px 0 0;
-    font-size: 12.5px; line-height: 1.5;
+    max-width: 460px;
+    margin: 12px auto 0;
+    font-size: 12.5px; line-height: 1.55;
     color: var(--secondary);
     overflow-wrap: anywhere;
+    text-wrap: pretty;
   }}
   .hint {{
-    margin: 22px 0 0;
-    font-size: 13.5px; line-height: 1.5;
+    max-width: 360px;
+    margin: 26px auto 0;
+    font-size: 14px; line-height: 1.45;
     color: var(--secondary);
+    text-wrap: balance;
   }}
   {retry_css}
   @media (prefers-contrast: more) {{
-    .glyph {{ color: var(--text); }}
+    .glyph {{ color: var(--text); border-color: var(--text); background: transparent; }}
     .url, .hint {{ color: var(--text); }}
   }}
   @media (max-width: 520px) {{
-    body {{ padding-top: 112px; padding-left: 24px; padding-right: 24px; }}
-    h1 {{ font-size: 26px; }}
+    body {{ padding: 40px 24px; }}
+    .glyph {{ width: 68px; height: 68px; padding: 11px; border-radius: 20px; margin-bottom: 20px; }}
+    h1 {{ font-size: 27px; }}
+    .detail {{ font-size: 15px; }}
   }}
 </style>
 </head>
@@ -254,6 +271,8 @@ mod tests {
         assert!(html.contains("prefers-color-scheme: dark"));
         assert!(html.contains("prefers-reduced-motion: reduce"));
         assert!(html.contains("overflow-wrap: anywhere"));
+        assert!(html.contains("align-items: center; justify-content: center"));
+        assert!(html.contains("text-align: center"));
         assert!(!html.contains("backdrop-filter"));
         assert!(!html.contains("radial-gradient"));
         assert!(!html.contains("class=\"card\""));
