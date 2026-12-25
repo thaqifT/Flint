@@ -583,38 +583,6 @@ pub fn build_menu(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSMenu>
         Some(target),
     ));
     sep(mtm, &window);
-
-    let tab_selectors: [Sel; 8] = [
-        sel!(selectTab1:),
-        sel!(selectTab2:),
-        sel!(selectTab3:),
-        sel!(selectTab4:),
-        sel!(selectTab5:),
-        sel!(selectTab6:),
-        sel!(selectTab7:),
-        sel!(selectTab8:),
-    ];
-    for (i, selector) in tab_selectors.into_iter().enumerate() {
-        let title = format!("Select Tab {}", i + 1);
-        let key = format!("{}", i + 1);
-        window.addItem(&item(
-            mtm,
-            &title,
-            Some(selector),
-            &key,
-            Mods::CMD,
-            Some(target),
-        ));
-    }
-    window.addItem(&item(
-        mtm,
-        "Last Tab",
-        Some(sel!(selectLastTab:)),
-        "9",
-        Mods::CMD,
-        Some(target),
-    ));
-    sep(mtm, &window);
     window.addItem(&item(
         mtm,
         "Bring All to Front",

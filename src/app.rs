@@ -424,54 +424,6 @@ define_class!(
             previous_tab();
         }
 
-        #[unsafe(method(selectTab1:))]
-        fn select_tab_1(&self, _sender: Option<&AnyObject>) {
-            select_tab_number(0);
-        }
-
-        #[unsafe(method(selectTab2:))]
-        fn select_tab_2(&self, _sender: Option<&AnyObject>) {
-            select_tab_number(1);
-        }
-
-        #[unsafe(method(selectTab3:))]
-        fn select_tab_3(&self, _sender: Option<&AnyObject>) {
-            select_tab_number(2);
-        }
-
-        #[unsafe(method(selectTab4:))]
-        fn select_tab_4(&self, _sender: Option<&AnyObject>) {
-            select_tab_number(3);
-        }
-
-        #[unsafe(method(selectTab5:))]
-        fn select_tab_5(&self, _sender: Option<&AnyObject>) {
-            select_tab_number(4);
-        }
-
-        #[unsafe(method(selectTab6:))]
-        fn select_tab_6(&self, _sender: Option<&AnyObject>) {
-            select_tab_number(5);
-        }
-
-        #[unsafe(method(selectTab7:))]
-        fn select_tab_7(&self, _sender: Option<&AnyObject>) {
-            select_tab_number(6);
-        }
-
-        #[unsafe(method(selectTab8:))]
-        fn select_tab_8(&self, _sender: Option<&AnyObject>) {
-            select_tab_number(7);
-        }
-
-        #[unsafe(method(selectLastTab:))]
-        fn select_last_tab_action(&self, _sender: Option<&AnyObject>) {
-            let len = with_state(|s| s.tabs.len());
-            if len > 0 {
-                activate_tab(len - 1, true);
-            }
-        }
-
         // ---- extra menu / toolbar actions ----
         #[unsafe(method(openSettings:))]
         fn open_settings_action(&self, _sender: Option<&AnyObject>) {
@@ -3332,13 +3284,6 @@ fn close_tab_impl(index: usize, snapshot_previous: bool) {
     }
     // Let WebKit unwind its call stack before tearing down the old web view.
     drop(deferred_drop);
-}
-
-fn select_tab_number(n: usize) {
-    let len = with_state(|s| s.tabs.len());
-    if n < len {
-        activate_tab(n, true);
-    }
 }
 
 /// Entry points used by `RustiWebView` for Control-Tab / Control-Shift-Tab.

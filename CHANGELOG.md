@@ -12,7 +12,7 @@ All notable changes to Flint are recorded here. Flint follows [Semantic Versioni
 
 ### Changed
 
-- Cleaned up the menu bar: removed duplicate Help entries, duplicate Next/Previous Tab pairs, and the single-window `Cycle Through Windows` item.
+- Cleaned up the menu bar: removed duplicate Help entries, duplicate Next/Previous Tab pairs, the single-window `Cycle Through Windows` item, and the `Select Tab 1–8` / `Last Tab` entries (`⌘1`–`⌘9`). Tab switching stays on `⌃Tab` / `⌃⇧Tab` and Tab Overview.
 
 ## [1.0.0] - 2026-12-25
 
