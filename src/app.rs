@@ -15,7 +15,7 @@ use objc2_app_kit::{
     NSGlassEffectView, NSGlassEffectViewStyle, NSImage, NSImageView, NSLineBreakMode, NSMenu,
     NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPopUpButton, NSPopover, NSPopoverBehavior, NSPrintInfo,
     NSResponder, NSReturnTextMovement, NSScreen, NSSearchField,
-    NSSearchFieldDelegate, NSTextAlignment, NSTextField, NSTextFieldDelegate,
+    NSSearchFieldDelegate, NSSwitch, NSTextAlignment, NSTextField, NSTextFieldDelegate,
     NSTextMovementUserInfoKey, NSTextView, NSView, NSViewController, NSWindow, NSWindowButton,
     NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
     NSWorkspace,
@@ -643,15 +643,15 @@ define_class!(
 
         #[unsafe(method(settingsRestoreSessionChanged:))]
         fn settings_restore_session_changed(&self, sender: Option<&AnyObject>) {
-            if let Some(button) = sender.and_then(|obj| obj.downcast_ref::<NSButton>()) {
-                set_restore_session(button.state() != 0);
+            if let Some(toggle) = sender.and_then(|obj| obj.downcast_ref::<NSSwitch>()) {
+                set_restore_session(toggle.state() != 0);
             }
         }
 
         #[unsafe(method(settingsBlockerChanged:))]
         fn settings_blocker_changed(&self, sender: Option<&AnyObject>) {
-            if let Some(button) = sender.and_then(|obj| obj.downcast_ref::<NSButton>()) {
-                set_blocker_enabled(button.state() != 0);
+            if let Some(toggle) = sender.and_then(|obj| obj.downcast_ref::<NSSwitch>()) {
+                set_blocker_enabled(toggle.state() != 0);
             }
         }
 
@@ -5220,10 +5220,12 @@ fn make_default_browser() {
         let handler: RcBlock<dyn Fn(*mut objc2_foundation::NSError)> =
             RcBlock::new(move |error: *mut objc2_foundation::NSError| {
                 if error.is_null() {
-                    crate::settings_window::set_status("Flint is now the default browser");
+                    crate::settings_window::set_general_status(
+                        "Flint is now the default browser",
+                    );
                 } else {
                     let message = unsafe { &*error }.localizedDescription().to_string();
-                    crate::settings_window::set_status(&format!(
+                    crate::settings_window::set_general_status(&format!(
                         "Could not set default browser: {message}"
                     ));
                 }
@@ -5393,7 +5395,7 @@ fn confirm_clear_history() {
         history::save(&s.history);
         clear_suggestions(s);
     });
-    crate::settings_window::set_status("History cleared");
+    crate::settings_window::set_data_status("History cleared");
 }
 
 fn reload_after_site_data_clear(message: &str) {
@@ -5417,7 +5419,7 @@ fn reload_after_site_data_clear(message: &str) {
         let _ = unsafe { wv.reload() };
     }
     refresh_chrome(false);
-    crate::settings_window::set_status(message);
+    crate::settings_window::set_data_status(message);
 }
 
 fn clear_site_data(message: &'static str) {

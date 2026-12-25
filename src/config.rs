@@ -39,9 +39,3 @@ pub const BLOCKER_RULES: &str = include_str!("../assets/blocker.json");
 pub const MIN_ZOOM: f64 = 0.5;
 pub const MAX_ZOOM: f64 = 3.0;
 pub const ZOOM_STEP: f64 = 0.1;
-
-/// Spacing tokens used across custom-drawn chrome.
-pub const SPACE_XS: f64 = 4.0;
-pub const SPACE_SM: f64 = 8.0;
-pub const SPACE_MD: f64 = 12.0;
-pub const SPACE_LG: f64 = 16.0;
