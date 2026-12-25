@@ -243,6 +243,13 @@ impl HeaderBackdropView {
             return;
         }
 
+        // Layer-backed siblings do not guarantee AppKit clipping here, and the
+        // radial glass lobes extend well past the short header. Clip explicitly
+        // so the ambient tint stays under the header instead of bleeding down
+        // into page content.
+        NSGraphicsContext::saveGraphicsState_class();
+        NSBezierPath::bezierPathWithRect(bounds).addClip();
+
         let bg = NSColor::windowBackgroundColor();
         let reduce_transparency = util::reduce_transparency();
 
@@ -307,6 +314,8 @@ impl HeaderBackdropView {
                 }
             }
         }
+
+        NSGraphicsContext::restoreGraphicsState_class();
 
         // Loading progress line along the bottom edge of the header, drawn on
         // top of everything so the accent stays crisp.

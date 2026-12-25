@@ -1,8 +1,9 @@
 //! Application state, controller, window/chrome layout and browser actions.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ptr::NonNull;
+use std::rc::Rc;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -23,7 +24,8 @@ use objc2_app_kit::{
 use objc2_foundation::{
     ns_string, NSArray, NSData, NSDate, NSEdgeInsets, NSError, NSNotification, NSNumber, NSObject,
     NSOperationQueue, NSPoint, NSBundle, NSRange, NSRect, NSRectEdge, NSRunLoop, NSRunLoopCommonModes,
-    NSSize, NSString, NSTimer, NSURLErrorCancelled, NSURL, NSURLRequest, NSURLResponse, NSURLSession,
+    NSSize, NSString, NSTimer, NSURLErrorCancelled, NSURL, NSURLRequest, NSURLRequestCachePolicy,
+    NSURLResponse, NSURLSession,
 };
 use objc2_web_kit::{
     WKBackForwardListItem, WKContentRuleList, WKDownload, WKFindConfiguration, WKFindResult,
@@ -212,6 +214,10 @@ struct AppState {
     favicon_cache: FaviconCache,
     favicon_inflight: HashSet<String>,
     favicon_attempted: HashSet<String>,
+    favicon_prefetch_attempted: HashSet<String>,
+    /// Page icon lookups that arrived while another favicon fetch for the same
+    /// host was in flight. Replayed when that fetch finishes without an icon.
+    favicon_pending_page: HashMap<String, PendingPageFavicon>,
     address_focused: bool,
     initial_focus_done: bool,
     tab_strip_detached: bool,
@@ -1396,6 +1402,8 @@ pub fn launch(mtm: MainThreadMarker, controller: Retained<AppController>) {
         favicon_cache: FaviconCache::new(),
         favicon_inflight: HashSet::new(),
         favicon_attempted: HashSet::new(),
+        favicon_prefetch_attempted: HashSet::new(),
+        favicon_pending_page: HashMap::new(),
         address_focused: false,
         initial_focus_done: false,
         tab_strip_detached: false,
@@ -1439,6 +1447,9 @@ pub fn launch(mtm: MainThreadMarker, controller: Retained<AppController>) {
         update_start_page_favorites(s);
         update_favicons(s);
     });
+    // Populate start-page favorites without requiring the user to visit each
+    // bookmarked site first.
+    prefetch_favorite_favicons();
 
     // Restored tabs are lazy: only the active one starts loading at launch.
     let deferred_start = with_state(|s| {
@@ -3128,6 +3139,7 @@ fn new_tab(focus_address: bool) {
         save_session_now(s);
     });
     refresh_chrome(true);
+    prefetch_favorite_favicons();
     if focus_address {
         focus_address_bar();
     }
@@ -4476,6 +4488,7 @@ fn toggle_bookmark_active() {
         added
     });
     refresh_chrome(false);
+    prefetch_favorite_favicons();
     let _ = added;
 }
 
@@ -4857,76 +4870,229 @@ fn update_favicons(s: &mut AppState) {
     }
 }
 
-fn finish_favicon_failure(host: &str, fallback_url: &str, failed_url: &str, tried_fallback: bool) {
-    if !tried_fallback && !fallback_url.is_empty() && failed_url != fallback_url {
-        fetch_favicon_url(host, fallback_url, true, fallback_url);
-        return;
-    }
-    with_state_mut(|s| {
-        s.favicon_inflight.remove(host);
-        if s.favicon_cache.peek(host).is_none() {
-            s.favicon_attempted.insert(host.to_string());
-        }
-    });
+struct PendingPageFavicon {
+    page_url: String,
+    webview: Retained<RustiWebView>,
 }
 
-fn fetch_favicon_url(host: &str, url_string: &str, tried_fallback: bool, fallback_url: &str) {
+#[derive(Clone, Copy)]
+enum FaviconFetchKind {
+    /// Discovery triggered by loading a page, which has inspected its icon link.
+    Page,
+    /// Background fetch for a start-page favorite before the site is visited.
+    Prefetch,
+}
+
+const PREFETCH_HTML_LIMIT: usize = 512 * 1024;
+const PREFETCH_ICON_CANDIDATE_LIMIT: usize = 4;
+
+fn record_favicon_image(host: &str, image: Retained<NSImage>) {
+    with_state_mut(|s| {
+        s.favicon_cache.insert(host, image);
+        s.favicon_inflight.remove(host);
+        s.favicon_attempted.remove(host);
+        s.favicon_prefetch_attempted.remove(host);
+        s.favicon_pending_page.remove(host);
+        update_favicons(s);
+    });
+    refresh_chrome(false);
+}
+
+fn finish_favicon_failure(
+    host: &str,
+    fallback_url: &str,
+    failed_url: &str,
+    tried_fallback: bool,
+    kind: FaviconFetchKind,
+) {
+    if !tried_fallback && !fallback_url.is_empty() && failed_url != fallback_url {
+        fetch_favicon_url(host, fallback_url, true, fallback_url, kind);
+        return;
+    }
+    finish_favicon_without_icon(host, kind);
+}
+
+fn finish_favicon_without_icon(host: &str, kind: FaviconFetchKind) {
+    let pending = with_state_mut(|s| {
+        s.favicon_inflight.remove(host);
+        let pending = s.favicon_pending_page.remove(host);
+        if s.favicon_cache.peek(host).is_none()
+            && matches!(kind, FaviconFetchKind::Page)
+            && pending.is_none()
+        {
+            // A failed prefetch stays eligible for page-based discovery when
+            // the user eventually opens the site.
+            s.favicon_attempted.insert(host.to_string());
+        }
+        pending
+    });
+    if let Some(pending) = pending {
+        // A real page loaded while a prefetch was running; now that the fetch
+        // lock is clear, let the page's own DOM discovery run.
+        request_favicon_for_page(&pending.webview, &pending.page_url, host);
+    }
+}
+
+/// Download and decode a single image URL on a background session task, then
+/// deliver the result on the main queue.
+fn fetch_favicon_image(url_string: &str, completion: Rc<dyn Fn(Option<Retained<NSImage>>)>) {
     let Some(url) = NSURL::URLWithString(&nsstr(url_string)) else {
-        finish_favicon_failure(host, fallback_url, url_string, tried_fallback);
+        completion(None);
         return;
     };
-    let host_for_block = host.to_string();
-    let url_for_block = url_string.to_string();
-    let fallback_for_block = fallback_url.to_string();
+    let request = NSURLRequest::requestWithURL_cachePolicy_timeoutInterval(
+        &url,
+        NSURLRequestCachePolicy::UseProtocolCachePolicy,
+        10.0,
+    );
     let handler: RcBlock<dyn Fn(*mut NSData, *mut NSURLResponse, *mut NSError)> =
         RcBlock::new(move |data: *mut NSData, _response: *mut NSURLResponse, error: *mut NSError| {
-            let mut bytes: Option<Vec<u8>> = None;
-            if error.is_null() && !data.is_null() {
+            let bytes: Option<Vec<u8>> = if error.is_null() && !data.is_null() {
                 let data = unsafe { &*data };
-                if data.length() > 0 && data.length() < 4_000_000 {
-                    bytes = Some(data.to_vec());
+                let len = data.length();
+                if len > 0 && len < 4_000_000 {
+                    Some(data.to_vec())
+                } else {
+                    None
                 }
-            }
-            let host_main = host_for_block.clone();
-            let url_main = url_for_block.clone();
-            let fallback_main = fallback_for_block.clone();
+            } else {
+                None
+            };
+            let completion = Rc::clone(&completion);
             let main_block: RcBlock<dyn Fn()> = RcBlock::new(move || {
-                if let Some(bytes) = bytes.as_ref() {
+                let image = bytes.as_ref().and_then(|bytes| {
                     let data = NSData::with_bytes(bytes);
-                    if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
-                        with_state_mut(|s| {
-                            s.favicon_cache.insert(&host_main, image);
-                            s.favicon_inflight.remove(&host_main);
-                            s.favicon_attempted.remove(&host_main);
-                            update_favicons(s);
-                        });
-                        refresh_chrome(false);
-                        return;
-                    }
-                }
-                finish_favicon_failure(&host_main, &fallback_main, &url_main, tried_fallback);
+                    NSImage::initWithData(NSImage::alloc(), &data)
+                });
+                completion(image);
             });
             unsafe {
                 NSOperationQueue::mainQueue().addOperationWithBlock(&main_block);
             }
         });
     unsafe {
-        let task = NSURLSession::sharedSession().dataTaskWithURL_completionHandler(&url, &handler);
+        let task = NSURLSession::sharedSession().dataTaskWithRequest_completionHandler(&request, &handler);
         task.resume();
     }
+}
+
+/// Fetch an HTML document for background icon discovery. The body is capped
+/// to the head-sized prefix needed for `<link>` tags.
+fn fetch_html_document(url_string: &str, completion: Rc<dyn Fn(Option<(String, String)>)>) {
+    let Some(url) = NSURL::URLWithString(&nsstr(url_string)) else {
+        completion(None);
+        return;
+    };
+    let request = NSURLRequest::requestWithURL_cachePolicy_timeoutInterval(
+        &url,
+        NSURLRequestCachePolicy::UseProtocolCachePolicy,
+        8.0,
+    );
+    let requested_url = url_string.to_string();
+    let handler: RcBlock<dyn Fn(*mut NSData, *mut NSURLResponse, *mut NSError)> =
+        RcBlock::new(move |data: *mut NSData, response: *mut NSURLResponse, error: *mut NSError| {
+            let mut html: Option<String> = None;
+            if error.is_null() && !data.is_null() {
+                let data = unsafe { &*data };
+                let len = data.length();
+                if len > 0 && len <= 2_000_000 {
+                    let bytes = data.to_vec();
+                    let prefix = &bytes[..bytes.len().min(PREFETCH_HTML_LIMIT)];
+                    html = Some(String::from_utf8_lossy(prefix).into_owned());
+                }
+            }
+            let mut base_url = requested_url.clone();
+            if !response.is_null() {
+                if let Some(final_url) = unsafe { &*response }.URL() {
+                    if let Some(final_string) = final_url.absoluteString() {
+                        base_url = final_string.to_string();
+                    }
+                }
+            }
+            let completion = Rc::clone(&completion);
+            let main_block: RcBlock<dyn Fn()> = RcBlock::new(move || {
+                let result = html.as_ref().map(|html| (html.clone(), base_url.clone()));
+                completion(result);
+            });
+            unsafe {
+                NSOperationQueue::mainQueue().addOperationWithBlock(&main_block);
+            }
+        });
+    unsafe {
+        let task = NSURLSession::sharedSession().dataTaskWithRequest_completionHandler(&request, &handler);
+        task.resume();
+    }
+}
+
+fn fetch_favicon_url(
+    host: &str,
+    url_string: &str,
+    tried_fallback: bool,
+    fallback_url: &str,
+    kind: FaviconFetchKind,
+) {
+    let host_owned = host.to_string();
+    let url_owned = url_string.to_string();
+    let fallback_owned = fallback_url.to_string();
+    fetch_favicon_image(
+        url_string,
+        Rc::new(move |image| {
+            if let Some(image) = image {
+                record_favicon_image(&host_owned, image);
+                return;
+            }
+            finish_favicon_failure(
+                &host_owned,
+                &fallback_owned,
+                &url_owned,
+                tried_fallback,
+                kind,
+            );
+        }),
+    );
 }
 
 fn request_favicon_for_page(web_view: &WKWebView, page_url: &str, host: &str) {
     if host.is_empty() {
         return;
     }
-    let should_request = with_state(|s| {
-        s.favicon_cache.peek(host).is_none()
-            && !s.favicon_inflight.contains(host)
-            && !s.favicon_attempted.contains(host)
+    enum PageAction {
+        Fetch,
+        Wait,
+        Skip,
+    }
+    let action = with_state(|s| {
+        if s.favicon_cache.peek(host).is_some() || s.favicon_attempted.contains(host) {
+            PageAction::Skip
+        } else if s.favicon_inflight.contains(host) {
+            PageAction::Wait
+        } else {
+            PageAction::Fetch
+        }
     });
-    if !should_request {
-        return;
+    match action {
+        PageAction::Skip => return,
+        PageAction::Wait => {
+            // A start-page prefetch or an earlier navigation currently owns
+            // the host's fetch lock. Remember this real page load so its DOM
+            // icon lookup is not dropped if the other fetch finds nothing.
+            let pending_webview = with_state(|s| {
+                find_tab_index(s, web_view).and_then(|index| s.tabs[index].webview.clone())
+            });
+            if let Some(webview) = pending_webview {
+                with_state_mut(|s| {
+                    s.favicon_pending_page.insert(
+                        host.to_string(),
+                        PendingPageFavicon {
+                            page_url: page_url.to_string(),
+                            webview,
+                        },
+                    );
+                });
+            }
+            return;
+        }
+        PageAction::Fetch => {}
     }
     with_state_mut(|s| {
         s.favicon_inflight.insert(host.to_string());
@@ -4943,13 +5109,117 @@ fn request_favicon_for_page(web_view: &WKWebView, page_url: &str, host: &str) {
                     .map(|s| s.to_string())
                     .unwrap_or_default()
             };
-            let fallback = favicon::fallback_icon_url(&host_owned);
+            let fallback = favicon::site_icon_url(&page_owned)
+                .unwrap_or_else(|| favicon::fallback_icon_url(&host_owned));
             let resolved = favicon::resolve_icon_url(&page_owned, &href).unwrap_or_else(|| fallback.clone());
-            fetch_favicon_url(&host_owned, &resolved, false, &fallback);
+            fetch_favicon_url(
+                &host_owned,
+                &resolved,
+                false,
+                &fallback,
+                FaviconFetchKind::Page,
+            );
         });
     let js = "(()=>{const l=document.querySelector('link[rel~=\"icon\" i],link[rel=\"apple-touch-icon\" i],link[rel=\"apple-touch-icon-precomposed\" i]');return l&&l.href?l.href:'';})()";
     unsafe {
         web_view.evaluateJavaScript_completionHandler(&nsstr(js), Some(&handler));
+    }
+}
+
+fn try_prefetch_icon_candidates(host: String, candidates: Rc<Vec<String>>, index: usize) {
+    let Some(icon_url) = candidates.get(index).cloned() else {
+        finish_favicon_without_icon(&host, FaviconFetchKind::Prefetch);
+        return;
+    };
+    let host_for_done = host.clone();
+    let candidates_for_done = Rc::clone(&candidates);
+    fetch_favicon_image(
+        &icon_url,
+        Rc::new(move |image| {
+            if let Some(image) = image {
+                record_favicon_image(&host_for_done, image);
+            } else {
+                try_prefetch_icon_candidates(host_for_done.clone(), Rc::clone(&candidates_for_done), index + 1);
+            }
+        }),
+    );
+}
+
+fn discover_favicon_for_bookmark(host: String, page_url: String) {
+    let Some(root_url) = favicon::site_root_url(&page_url) else {
+        finish_favicon_without_icon(&host, FaviconFetchKind::Prefetch);
+        return;
+    };
+    let host_for_done = host.clone();
+    fetch_html_document(
+        &root_url,
+        Rc::new(move |document| {
+            let Some((html, base_url)) = document else {
+                finish_favicon_without_icon(&host_for_done, FaviconFetchKind::Prefetch);
+                return;
+            };
+            let mut candidates = favicon::parse_icon_links(&html, &base_url);
+            candidates.truncate(PREFETCH_ICON_CANDIDATE_LIMIT);
+            if candidates.is_empty() {
+                finish_favicon_without_icon(&host_for_done, FaviconFetchKind::Prefetch);
+                return;
+            }
+            try_prefetch_icon_candidates(host_for_done.clone(), Rc::new(candidates), 0);
+        }),
+    );
+}
+
+/// Fetch a bookmark's favicon in the background so favorites render with real
+/// icons on the start page before any site is opened. Tries the conventional
+/// origin `/favicon.ico` first, then inspects the site's HTML for declared
+/// `<link rel="icon">` assets when the default is missing.
+fn request_favicon_for_bookmark(page_url: &str) {
+    if !(page_url.starts_with("http://") || page_url.starts_with("https://")) {
+        return;
+    }
+    let host = history::host_of(page_url);
+    if host.is_empty() {
+        return;
+    }
+    let should_request = with_state(|s| {
+        s.favicon_cache.peek(&host).is_none()
+            && !s.favicon_inflight.contains(&host)
+            && !s.favicon_attempted.contains(&host)
+            && !s.favicon_prefetch_attempted.contains(&host)
+    });
+    if !should_request {
+        return;
+    }
+    with_state_mut(|s| {
+        s.favicon_inflight.insert(host.clone());
+        s.favicon_prefetch_attempted.insert(host.clone());
+    });
+    let fallback = favicon::fallback_icon_url(&host);
+    let icon_url = favicon::site_icon_url(page_url).unwrap_or_else(|| fallback.clone());
+    let host_for_ico = host.clone();
+    let page_for_ico = page_url.to_string();
+    fetch_favicon_image(
+        &icon_url,
+        Rc::new(move |image| {
+            if let Some(image) = image {
+                record_favicon_image(&host_for_ico, image);
+            } else {
+                discover_favicon_for_bookmark(host_for_ico.clone(), page_for_ico.clone());
+            }
+        }),
+    );
+}
+
+fn prefetch_favorite_favicons() {
+    let urls: Vec<String> = with_state(|s| {
+        s.bookmarks
+            .iter()
+            .take(8)
+            .map(|b| b.url.clone())
+            .collect()
+    });
+    for url in urls {
+        request_favicon_for_bookmark(&url);
     }
 }
 
@@ -5466,10 +5736,13 @@ fn confirm_clear_all() {
         s.favicon_cache = FaviconCache::new();
         s.favicon_inflight.clear();
         s.favicon_attempted.clear();
+        s.favicon_prefetch_attempted.clear();
+        s.favicon_pending_page.clear();
         clear_suggestions(s);
         update_start_page_favorites(s);
         update_favicons(s);
     });
+    prefetch_favorite_favicons();
     session::clear_session();
     clear_site_data("All browsing data cleared");
 }
