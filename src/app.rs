@@ -891,8 +891,14 @@ define_class!(
                         }
                         return Bool::NO;
                     }
-                    if command_selector == sel!(insertTab:) {
-                        if choose_current_suggestion() {
+                    if command_selector == sel!(insertTab:)
+                        || command_selector == sel!(insertBacktab:)
+                    {
+                        let forward = command_selector == sel!(insertTab:);
+                        if forward && choose_current_suggestion() {
+                            return Bool::YES;
+                        }
+                        if enter_start_page_favorites(forward) {
                             return Bool::YES;
                         }
                         return Bool::NO;
@@ -3531,6 +3537,25 @@ fn live_address_text(field: &AddressField) -> String {
     } else {
         field.stringValue().to_string()
     }
+}
+
+/// While the address bar is empty on a blank tab with favorites, Tab steps
+/// into the favorites grid (Shift-Tab starts at the last favorite). Any typed
+/// text or active suggestion overlay keeps the field's normal Tab behavior.
+fn enter_start_page_favorites(forward: bool) -> bool {
+    let (available, start_page) = with_state(|s| {
+        let available = live_address_text(&s.address_field).is_empty()
+            && s.suggestions_items.is_empty()
+            && !s.start_page.isHidden()
+            && s.start_page.favorite_count() > 0;
+        (available, s.start_page.clone())
+    });
+    if !available {
+        return false;
+    }
+    // Focus outside the state borrow: changing first responder synchronously
+    // notifies the field delegate, which updates browser state.
+    start_page.focus_initial(forward)
 }
 
 fn submit_address() {

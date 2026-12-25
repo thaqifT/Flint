@@ -8,8 +8,8 @@ use objc2_app_kit::{
     NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium, NSFontWeightRegular,
     NSFontWeightSemibold, NSForegroundColorAttributeName, NSGlassEffectView,
     NSGlassEffectViewStyle, NSImage, NSImageSymbolConfiguration, NSLineBreakMode,
-    NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSTextAlignment, NSStringDrawing,
-    NSView, NSWorkspace,
+    NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSStringDrawing,
+    NSStringDrawingOptions, NSStringNSExtendedStringDrawing, NSTextAlignment, NSView, NSWorkspace,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSString};
 
@@ -242,6 +242,57 @@ pub fn optical_field_frame(
         objc2_foundation::NSPoint::new(x, optical_text_origin_y(container_height, font)),
         objc2_foundation::NSSize::new(width.max(0.0), line_height(font)),
     )
+}
+
+/// Draw wrapped text inside `rect`, truncating the last visible line if needed.
+pub fn draw_text_multiline(
+    text: &str,
+    rect: objc2_foundation::NSRect,
+    font: &NSFont,
+    color: &NSColor,
+    align: NSTextAlignment,
+    line_break: NSLineBreakMode,
+) {
+    let para = NSMutableParagraphStyle::new();
+    para.setAlignment(align);
+    // NSStringDrawing truncates the final visible line in the rect when
+    // `TruncatesLastVisibleLine` is set; the paragraph must wrap normally for
+    // earlier lines to flow before that truncation happens.
+    para.setLineBreakMode(if line_break == NSLineBreakMode::ByTruncatingTail {
+        NSLineBreakMode::ByWordWrapping
+    } else {
+        line_break
+    });
+    let (font_key, color_key, para_key) = unsafe {
+        (
+            NSFontAttributeName,
+            NSForegroundColorAttributeName,
+            NSParagraphStyleAttributeName,
+        )
+    };
+    let attrs = NSDictionary::from_slices(
+        &[font_key, color_key, para_key],
+        &[any_ref(font), any_ref(color), any_ref(&*para)],
+    );
+    let string = nsstr(text);
+    unsafe {
+        string.drawWithRect_options_attributes_context(
+            rect,
+            NSStringDrawingOptions::UsesLineFragmentOrigin
+                | NSStringDrawingOptions::UsesFontLeading
+                | NSStringDrawingOptions::TruncatesLastVisibleLine,
+            Some(&attrs),
+            None,
+        );
+    }
+}
+
+/// Width of a single line of text in `font` without truncation.
+pub fn text_width(text: &str, font: &NSFont) -> f64 {
+    let font_key = unsafe { NSFontAttributeName };
+    let attrs = NSDictionary::from_slices(&[font_key], &[any_ref(font)]);
+    let string = nsstr(text);
+    unsafe { string.sizeWithAttributes(Some(&attrs)).width }
 }
 
 /// Draw a single line of text with paragraph truncation inside `rect`.

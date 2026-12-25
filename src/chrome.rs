@@ -6,19 +6,21 @@
 
 use std::cell::{Cell, RefCell};
 
-use objc2::rc::Retained;
-use objc2::runtime::NSObjectProtocol;
+use objc2::rc::{Retained, Weak};
+use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAccessibilityRadioButtonRole, NSAccessibilityRole, NSBezierPath, NSColor, NSCompositingOperation,
-    NSControl, NSEvent, NSFont, NSGraphicsContext,
-    NSGlassEffectContainerView, NSGlassEffectView, NSGlassEffectViewStyle, NSGradient,
-    NSGradientDrawingOptions, NSImage, NSImageInterpolation, NSImageView, NSLineBreakMode,
-    NSSearchField, NSShadow, NSTextAlignment, NSTextField, NSTrackingArea, NSTrackingAreaOptions,
-    NSView, NSWindow,
+    NSAccessibilityButtonRole, NSAccessibilityElement, NSAccessibilityGroupRole,
+    NSAccessibilityRadioButtonRole, NSAccessibilityRole, NSBezierPath, NSColor,
+    NSCompositingOperation, NSControl, NSCursor, NSEvent, NSEventModifierFlags, NSFont,
+    NSGraphicsContext, NSGlassEffectContainerView, NSGlassEffectView, NSGlassEffectViewStyle,
+    NSGradient, NSGradientDrawingOptions, NSImage, NSImageInterpolation, NSImageView,
+    NSLineBreakMode, NSResponder, NSSearchField, NSShadow, NSTextAlignment, NSTextField,
+    NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindingRule, NSWindow,
 };
 use objc2_foundation::{
-    ns_string, NSNumber, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
+    ns_string, NSArray, NSNumber, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize,
+    NSString, NSTimer,
 };
 
 use crate::bookmarks::Bookmark;
@@ -1784,33 +1786,313 @@ impl TabItemView {
 // bookmarks. No web view is needed for a blank tab.
 // ---------------------------------------------------------------------------
 
-const FAVORITE_CELL_W: f64 = 112.0;
-const FAVORITE_CELL_H: f64 = 98.0;
-const FAVORITE_GAP_X: f64 = 16.0;
-const FAVORITE_GAP_Y: f64 = 16.0;
-const FAVORITE_ICON_SIZE: f64 = 56.0;
-const FAVORITE_ICON_RADIUS: f64 = 14.0;
-const FAVORITE_ICON_TOP: f64 = 6.0;
-const FAVORITE_LABEL_GAP: f64 = 8.0;
-const FAVORITE_LABEL_H: f64 = 18.0;
+const FAVORITE_CELL_W: f64 = 132.0;
+const FAVORITE_CELL_H: f64 = 114.0;
+const FAVORITE_GAP_X: f64 = 20.0;
+const FAVORITE_GAP_Y: f64 = 18.0;
+const FAVORITE_ICON_SIZE: f64 = 64.0;
+const FAVORITE_ICON_RADIUS: f64 = 16.0;
+const FAVORITE_ICON_TOP: f64 = 7.0;
+const FAVORITE_PLATE_PAD: f64 = 6.0;
+const FAVORITE_LABEL_GAP: f64 = 5.0;
+const FAVORITE_LABEL_H: f64 = 34.0;
+const FAVORITE_LABEL_PAD: f64 = 6.0;
+const FAVORITE_MAX_COLUMNS: usize = 4;
+const FAVORITE_MAX_COUNT: usize = 8;
+
+const START_SPARK_SIZE: f64 = 64.0;
+const START_SPARK_GAP: f64 = 32.0;
+const START_TILES_GAP: f64 = 24.0;
+const START_EMPTY_ROW_H: f64 = 24.0;
+const START_BOTTOM_MARGIN: f64 = 18.0;
+const START_TOP_INSET: f64 = 8.0;
 
 struct FavoriteTile {
     title: String,
     favicon: Option<Retained<NSImage>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FavoriteDirection {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct StartPageLayout {
+    logo_top: f64,
+    section_top: f64,
+    tiles_top: f64,
+}
+
+/// Compute the vertical start-page rhythm. On tall windows the spark sits in
+/// the upper third; on short windows the whole stack tightens upward so two
+/// rows of favorites remain fully visible at the minimum window size.
+fn start_page_layout(header: f64, height: f64, rows: usize) -> StartPageLayout {
+    let header = if header > 0.0 { header } else { crate::config::HEADER_HEIGHT };
+    let unobscured = (height - header).max(1.0);
+    let preferred_top = (header + unobscured * 0.16).floor();
+    let min_top = (header + START_TOP_INSET).floor();
+    let rows_below = if rows == 0 {
+        START_EMPTY_ROW_H
+    } else {
+        START_TILES_GAP
+            + rows as f64 * FAVORITE_CELL_H
+            + (rows.saturating_sub(1)) as f64 * FAVORITE_GAP_Y
+    };
+    let content_below_logo = START_SPARK_SIZE + START_SPARK_GAP + rows_below;
+    let max_top = (height - START_BOTTOM_MARGIN - content_below_logo).max(min_top);
+    let logo_top = preferred_top.clamp(min_top, max_top).floor();
+    let section_top = logo_top + START_SPARK_SIZE + START_SPARK_GAP;
+    StartPageLayout {
+        logo_top,
+        section_top,
+        tiles_top: section_top + START_TILES_GAP,
+    }
+}
+
+fn favorite_grid_layout(count: usize, width: f64, tiles_top: f64) -> Vec<NSRect> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let cols = count.min(FAVORITE_MAX_COLUMNS);
+    let mut rects = Vec::with_capacity(count);
+    for i in 0..count {
+        let row = i / cols;
+        let col = i % cols;
+        // Center the last row when it is not full.
+        let in_row = if row == count / cols && count % cols != 0 {
+            count % cols
+        } else {
+            cols
+        };
+        let row_w = in_row as f64 * FAVORITE_CELL_W
+            + (in_row as f64 - 1.0) * FAVORITE_GAP_X;
+        let row_x = ((width - row_w) / 2.0).floor().max(8.0);
+        let x = row_x + col as f64 * (FAVORITE_CELL_W + FAVORITE_GAP_X);
+        let y = tiles_top + row as f64 * (FAVORITE_CELL_H + FAVORITE_GAP_Y);
+        rects.push(NSRect::new(
+            NSPoint::new(x, y),
+            NSSize::new(FAVORITE_CELL_W, FAVORITE_CELL_H),
+        ));
+    }
+    rects
+}
+
+/// Spatial arrow-key navigation across the centered grid: move to the nearest
+/// tile in the requested direction, preferring the closest row/column.
+fn favorite_direction_target(
+    rects: &[NSRect],
+    current: usize,
+    direction: FavoriteDirection,
+) -> usize {
+    let Some(cur) = rects.get(current) else {
+        return current;
+    };
+    let cx = cur.origin.x + cur.size.width / 2.0;
+    let cy = cur.origin.y + cur.size.height / 2.0;
+    let mut best_index = current;
+    let mut best_primary = f64::INFINITY;
+    let mut best_secondary = f64::INFINITY;
+    for (i, rect) in rects.iter().enumerate() {
+        if i == current {
+            continue;
+        }
+        let tx = rect.origin.x + rect.size.width / 2.0;
+        let ty = rect.origin.y + rect.size.height / 2.0;
+        let dx = tx - cx;
+        let dy = ty - cy;
+        let primary = match direction {
+            FavoriteDirection::Left if dx < -0.5 && dy.abs() <= 1.0 => -dx,
+            FavoriteDirection::Right if dx > 0.5 && dy.abs() <= 1.0 => dx,
+            FavoriteDirection::Up if dy < -0.5 => -dy,
+            FavoriteDirection::Down if dy > 0.5 => dy,
+            _ => continue,
+        };
+        let secondary = match direction {
+            FavoriteDirection::Left | FavoriteDirection::Right => 0.0,
+            FavoriteDirection::Up | FavoriteDirection::Down => dx.abs(),
+        };
+        let better = primary < best_primary - 0.5
+            || ((primary - best_primary).abs() <= 0.5
+                && secondary < best_secondary - 0.5);
+        if better {
+            best_index = i;
+            best_primary = primary;
+            best_secondary = secondary;
+        }
+    }
+    best_index
+}
+
+/// The standalone Flint spark, drawn from the same tensioned 4-point contour
+/// with a hollow core as `assets/flint_icon.svg`, scaled to `size` points.
+fn flint_spark_path(origin: NSPoint, size: f64) -> Retained<NSBezierPath> {
+    let scale = size / 576.0;
+    let point = |x: f64, y: f64| {
+        NSPoint::new(
+            origin.x + (x - 224.0) * scale,
+            origin.y + (y - 224.0) * scale,
+        )
+    };
+    let path = NSBezierPath::bezierPath();
+    path.moveToPoint(point(512.0, 224.0));
+    path.curveToPoint_controlPoint1_controlPoint2(
+        point(800.0, 512.0),
+        point(538.0, 396.0),
+        point(628.0, 486.0),
+    );
+    path.curveToPoint_controlPoint1_controlPoint2(
+        point(512.0, 800.0),
+        point(628.0, 538.0),
+        point(538.0, 628.0),
+    );
+    path.curveToPoint_controlPoint1_controlPoint2(
+        point(224.0, 512.0),
+        point(486.0, 628.0),
+        point(396.0, 538.0),
+    );
+    path.curveToPoint_controlPoint1_controlPoint2(
+        point(512.0, 224.0),
+        point(396.0, 486.0),
+        point(486.0, 396.0),
+    );
+    path.closePath();
+    path.moveToPoint(point(512.0, 388.0));
+    path.curveToPoint_controlPoint1_controlPoint2(
+        point(388.0, 512.0),
+        point(499.0, 462.0),
+        point(462.0, 499.0),
+    );
+    path.curveToPoint_controlPoint1_controlPoint2(
+        point(512.0, 636.0),
+        point(462.0, 525.0),
+        point(499.0, 562.0),
+    );
+    path.curveToPoint_controlPoint1_controlPoint2(
+        point(636.0, 512.0),
+        point(525.0, 562.0),
+        point(562.0, 525.0),
+    );
+    path.curveToPoint_controlPoint1_controlPoint2(
+        point(512.0, 388.0),
+        point(562.0, 499.0),
+        point(525.0, 462.0),
+    );
+    path.closePath();
+    path.setWindingRule(NSWindingRule::EvenOdd);
+    path
+}
+
+struct FavoriteA11yIvars {
+    parent: Weak<StartPageView>,
+    index: Cell<usize>,
+    title: RefCell<String>,
+}
+
+define_class!(
+    #[unsafe(super(NSAccessibilityElement))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = FavoriteA11yIvars]
+    struct FavoriteAccessibilityElement;
+
+    impl FavoriteAccessibilityElement {
+        #[unsafe(method(isAccessibilityElement))]
+        fn is_accessibility_element(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method_id(accessibilityRole))]
+        fn accessibility_role(&self) -> Option<Retained<NSAccessibilityRole>> {
+            unsafe {
+                Retained::retain(NSAccessibilityButtonRole as *const NSString as *mut NSString)
+            }
+        }
+
+        #[unsafe(method_id(accessibilityLabel))]
+        fn accessibility_label(&self) -> Option<Retained<NSString>> {
+            let title = self.ivars().title.borrow();
+            Some(util::nsstr(title.as_str()))
+        }
+
+        #[unsafe(method(accessibilityFrame))]
+        fn accessibility_frame(&self) -> NSRect {
+            let iv = self.ivars();
+            let Some(parent) = iv.parent.load() else {
+                return NSRect::default();
+            };
+            let rect = parent
+                .ivars()
+                .tile_rects
+                .borrow()
+                .get(iv.index.get())
+                .copied();
+            let Some(rect) = rect else {
+                return NSRect::default();
+            };
+            let in_window = parent.convertRect_toView(rect, None);
+            parent
+                .window()
+                .map(|window| window.convertRectToScreen(in_window))
+                .unwrap_or_default()
+        }
+
+        #[unsafe(method_id(accessibilityParent))]
+        fn accessibility_parent(&self) -> Option<Retained<AnyObject>> {
+            match self.ivars().parent.load() {
+                Some(parent) => {
+                    Some(unsafe { Retained::cast_unchecked::<AnyObject>(parent) })
+                }
+                None => None,
+            }
+        }
+
+        #[unsafe(method(accessibilityPerformPress))]
+        fn accessibility_perform_press(&self) -> bool {
+            crate::app::open_favorite(self.ivars().index.get());
+            true
+        }
+    }
+
+    unsafe impl NSObjectProtocol for FavoriteAccessibilityElement {}
+);
+
+impl FavoriteAccessibilityElement {
+    fn new(
+        parent: Weak<StartPageView>,
+        index: usize,
+        title: &str,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        let ivars = FavoriteA11yIvars {
+            parent,
+            index: Cell::new(index),
+            title: RefCell::new(title.to_string()),
+        };
+        let this = Self::alloc(mtm).set_ivars(ivars);
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
 pub struct StartPageIvars {
     tiles: RefCell<Vec<FavoriteTile>>,
     tile_rects: RefCell<Vec<NSRect>>,
+    a11y_tiles: RefCell<Vec<Retained<FavoriteAccessibilityElement>>>,
     size: Cell<NSSize>,
     header_height: Cell<f64>,
     hovered: Cell<Option<usize>>,
-    title_font: Retained<NSFont>,
-    subtitle_font: Retained<NSFont>,
+    pressed: Cell<Option<usize>>,
+    press_origin: Cell<Option<usize>>,
+    focused: Cell<Option<usize>>,
+    keyboard_focus: Cell<bool>,
+    accepting_focus: Cell<bool>,
     section_font: Retained<NSFont>,
     tile_font: Retained<NSFont>,
     fallback_font: Retained<NSFont>,
     hint_font: Retained<NSFont>,
+    keycap_font: Retained<NSFont>,
 }
 
 define_class!(
@@ -1830,46 +2112,175 @@ define_class!(
             true
         }
 
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            // Only accept first responder while the app explicitly moves
+            // keyboard focus into the grid. Returning true unconditionally
+            // would also insert the page into the window's automatic key-view
+            // loop, stealing Tab from the address bar when text is present.
+            self.ivars().accepting_focus.get()
+        }
+
+        #[unsafe(method(mouseDownCanMoveWindow))]
+        fn mouse_down_can_move_window(&self) -> bool {
+            false
+        }
+
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty_rect: NSRect) {
             self.draw_backdrop();
             self.draw_content();
         }
 
+        #[unsafe(method(resetCursorRects))]
+        fn reset_cursor_rects(&self) {
+            let cursor = NSCursor::pointingHandCursor();
+            let rects = self.ivars().tile_rects.borrow();
+            for rect in rects.iter() {
+                self.addCursorRect_cursor(*rect, &cursor);
+            }
+        }
+
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             let point = self.convertPoint_fromView(event.locationInWindow(), None);
-            let index = self
-                .ivars()
-                .tile_rects
-                .borrow()
-                .iter()
-                .position(|r| point_in_rect(point, *r));
-            if let Some(index) = index {
-                crate::app::open_favorite(index);
+            let index = self.tile_index_at(point);
+            let iv = self.ivars();
+            // A click makes this view first responder, but the focus ring is
+            // reserved for keyboard navigation. Mouse presses show the quieter
+            // pressed state instead and stay on whichever tile was clicked.
+            iv.keyboard_focus.set(false);
+            iv.focused.set(index);
+            iv.press_origin.set(index);
+            iv.pressed.set(index);
+            iv.hovered.set(index);
+            self.setNeedsDisplay(true);
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            let hit = self.tile_index_at(point);
+            let iv = self.ivars();
+            let pressed = match (iv.press_origin.get(), hit) {
+                (Some(origin), Some(hover)) if origin == hover => Some(origin),
+                _ => None,
+            };
+            iv.pressed.set(pressed);
+            iv.hovered.set(hit);
+            self.setNeedsDisplay(true);
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            let hit = self.tile_index_at(point);
+            let iv = self.ivars();
+            let origin = iv.press_origin.take();
+            let pressed = iv.pressed.take();
+            iv.hovered.set(hit);
+            self.setNeedsDisplay(true);
+            if let (Some(origin), Some(pressed), Some(hit)) = (origin, pressed, hit) {
+                if origin == pressed && pressed == hit {
+                    crate::app::open_favorite(origin);
+                }
             }
         }
 
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, event: &NSEvent) {
             let point = self.convertPoint_fromView(event.locationInWindow(), None);
-            let hovered = self
-                .ivars()
-                .tile_rects
-                .borrow()
-                .iter()
-                .position(|r| point_in_rect(point, *r));
-            if hovered != self.ivars().hovered.get() {
-                self.ivars().hovered.set(hovered);
-                self.setNeedsDisplay(true);
-            }
+            self.update_hover_at(point);
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, event: &NSEvent) {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            self.update_hover_at(point);
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
-            if self.ivars().hovered.take().is_some() {
+            let iv = self.ivars();
+            let was_hovered = iv.hovered.take().is_some();
+            let was_pressed = iv.pressed.take().is_some();
+            if was_hovered || was_pressed {
                 self.setNeedsDisplay(true);
             }
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            if !self.handle_key(event) {
+                let _: () = unsafe { msg_send![super(self), keyDown: event] };
+            }
+        }
+
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            // Focus can come from a mouse click as well as the keyboard. The
+            // focus ring is only shown once keyboard navigation actually
+            // begins, so becoming first responder does not change visuals.
+            let result: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+            result
+        }
+
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first_responder(&self) -> bool {
+            let result: bool = unsafe { msg_send![super(self), resignFirstResponder] };
+            if result {
+                let iv = self.ivars();
+                iv.keyboard_focus.set(false);
+                iv.focused.set(None);
+                iv.pressed.set(None);
+                iv.press_origin.set(None);
+                self.setNeedsDisplay(true);
+            }
+            result
+        }
+
+        #[unsafe(method(isAccessibilityElement))]
+        fn is_accessibility_element(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method_id(accessibilityRole))]
+        fn accessibility_role(&self) -> Option<Retained<NSAccessibilityRole>> {
+            unsafe {
+                Retained::retain(NSAccessibilityGroupRole as *const NSString as *mut NSString)
+            }
+        }
+
+        #[unsafe(method_id(accessibilityLabel))]
+        fn accessibility_label(&self) -> Option<Retained<NSString>> {
+            let label = if self.ivars().tiles.borrow().is_empty() {
+                "Start page"
+            } else {
+                "Favorites"
+            };
+            Some(util::nsstr(label))
+        }
+
+        #[unsafe(method_id(accessibilityHelp))]
+        fn accessibility_help(&self) -> Option<Retained<NSString>> {
+            let help = if self.ivars().tiles.borrow().is_empty() {
+                "Bookmark a page to see it here. Press Command-D to bookmark a page."
+            } else {
+                "Use the arrow keys to move between favorites and Return to open one. Press Escape to return to the address bar."
+            };
+            Some(util::nsstr(help))
+        }
+
+        #[unsafe(method_id(accessibilityChildren))]
+        fn accessibility_children(&self) -> Option<Retained<NSArray>> {
+            let elems = self.ivars().a11y_tiles.borrow();
+            let objects: Vec<Retained<AnyObject>> = elems
+                .iter()
+                .map(|element| unsafe {
+                    Retained::cast_unchecked::<AnyObject>(element.clone())
+                })
+                .collect();
+            Some(NSArray::from_retained_slice(&objects))
         }
 
         #[unsafe(method(viewDidChangeEffectiveAppearance))]
@@ -1882,6 +2293,8 @@ define_class!(
         fn view_did_move_to_window(&self) {
             let _: () = unsafe { msg_send![super(self), viewDidMoveToWindow] };
             self.update_tracking();
+            self.invalidate_cursor_rects();
+            self.setNeedsDisplay(true);
         }
     }
 
@@ -1900,15 +2313,20 @@ impl StartPageView {
         let ivars = StartPageIvars {
             tiles: RefCell::new(Vec::new()),
             tile_rects: RefCell::new(Vec::new()),
+            a11y_tiles: RefCell::new(Vec::new()),
             size: Cell::new(NSSize::new(800.0, 600.0)),
             header_height: Cell::new(crate::config::HEADER_HEIGHT),
             hovered: Cell::new(None),
-            title_font: NSFont::systemFontOfSize_weight(42.0, util::w_semibold()),
-            subtitle_font: NSFont::systemFontOfSize_weight(13.5, util::w_regular()),
+            pressed: Cell::new(None),
+            press_origin: Cell::new(None),
+            focused: Cell::new(None),
+            keyboard_focus: Cell::new(false),
+            accepting_focus: Cell::new(false),
             section_font: NSFont::systemFontOfSize_weight(12.0, util::w_semibold()),
-            tile_font: NSFont::systemFontOfSize_weight(12.5, util::w_medium()),
-            fallback_font: NSFont::systemFontOfSize_weight(23.0, util::w_semibold()),
+            tile_font: NSFont::systemFontOfSize_weight(13.0, util::w_medium()),
+            fallback_font: NSFont::systemFontOfSize_weight(26.0, util::w_semibold()),
             hint_font: NSFont::systemFontOfSize_weight(13.0, util::w_regular()),
+            keycap_font: NSFont::systemFontOfSize_weight(12.5, util::w_medium()),
         };
         let this = Self::alloc(mtm).set_ivars(ivars);
         let view: Retained<Self> = unsafe {
@@ -1919,6 +2337,10 @@ impl StartPageView {
         };
         view.update_tracking();
         view
+    }
+
+    pub fn favorite_count(&self) -> usize {
+        self.ivars().tiles.borrow().len()
     }
 
     fn update_tracking(&self) {
@@ -1938,11 +2360,183 @@ impl StartPageView {
         self.addTrackingArea(&area);
     }
 
+    fn invalidate_cursor_rects(&self) {
+        if let Some(window) = self.window() {
+            window.invalidateCursorRectsForView(self);
+        }
+    }
+
+    fn tile_index_at(&self, point: NSPoint) -> Option<usize> {
+        self.ivars()
+            .tile_rects
+            .borrow()
+            .iter()
+            .position(|rect| point_in_rect(point, *rect))
+    }
+
+    fn update_hover_at(&self, point: NSPoint) {
+        let hit = self.tile_index_at(point);
+        let iv = self.ivars();
+        if iv.hovered.get() != hit {
+            iv.hovered.set(hit);
+            self.setNeedsDisplay(true);
+        }
+    }
+
+    fn set_focused_index(&self, index: Option<usize>) {
+        let iv = self.ivars();
+        if iv.focused.get() != index {
+            iv.focused.set(index);
+            self.setNeedsDisplay(true);
+        }
+    }
+
+    /// Enter the favorites grid from the address bar. Tab starts on the first
+    /// favorite and Shift-Tab starts on the last; later Tab presses advance
+    /// through the grid and exit back to the address bar at the far edge.
+    pub fn focus_initial(&self, forward: bool) -> bool {
+        let count = self.ivars().tile_rects.borrow().len();
+        if count == 0 {
+            return false;
+        }
+        let index = if forward { 0 } else { count - 1 };
+        let iv = self.ivars();
+        iv.focused.set(Some(index));
+        if let Some(window) = self.window() {
+            let responder: &NSResponder =
+                unsafe { &*(self as *const Self as *const NSResponder) };
+            iv.accepting_focus.set(true);
+            let made = window.makeFirstResponder(Some(responder));
+            iv.accepting_focus.set(false);
+            if made {
+                iv.focused.set(Some(index));
+                iv.keyboard_focus.set(true);
+                self.setNeedsDisplay(true);
+                return true;
+            }
+        }
+        iv.focused.set(None);
+        iv.keyboard_focus.set(false);
+        false
+    }
+
+    fn move_focus(&self, direction: FavoriteDirection) {
+        let rects = self.ivars().tile_rects.borrow();
+        if rects.is_empty() {
+            return;
+        }
+        let current = self
+            .ivars()
+            .focused
+            .get()
+            .unwrap_or(0)
+            .min(rects.len() - 1);
+        let target = favorite_direction_target(&rects, current, direction);
+        drop(rects);
+        self.set_focused_index(Some(target));
+    }
+
+    fn handle_key(&self, event: &NSEvent) -> bool {
+        let modifiers = event.modifierFlags();
+        // Let menu shortcuts and Control-Tab pass through to the responder chain.
+        if modifiers.intersects(
+            NSEventModifierFlags::Command
+                | NSEventModifierFlags::Control
+                | NSEventModifierFlags::Option,
+        ) {
+            return false;
+        }
+        let count = self.ivars().tile_rects.borrow().len();
+        if count == 0 {
+            return false;
+        }
+        let iv = self.ivars();
+        let was_keyboard = iv.keyboard_focus.get();
+        let focused = iv.focused.get().map(|i| i.min(count - 1));
+        match event.keyCode() {
+            48 => {
+                // Tab / Shift-Tab
+                let forward = !modifiers.contains(NSEventModifierFlags::Shift);
+                if let Some(current) = focused {
+                    if !was_keyboard {
+                        iv.keyboard_focus.set(true);
+                    }
+                    if forward {
+                        if current + 1 < count {
+                            self.set_focused_index(Some(current + 1));
+                        } else {
+                            crate::app::focus_address_bar();
+                        }
+                    } else if current > 0 {
+                        self.set_focused_index(Some(current - 1));
+                    } else {
+                        crate::app::focus_address_bar();
+                    }
+                } else {
+                    // No grid tile is focused yet (for example after clicking
+                    // the backdrop); Tab enters at the near edge.
+                    iv.keyboard_focus.set(true);
+                    self.set_focused_index(Some(if forward { 0 } else { count - 1 }));
+                }
+                true
+            }
+            53 => {
+                // Escape returns to the address bar.
+                crate::app::focus_address_bar();
+                true
+            }
+            123 | 124 | 125 | 126 => {
+                if !was_keyboard {
+                    iv.keyboard_focus.set(true);
+                    self.setNeedsDisplay(true);
+                }
+                if focused.is_none() {
+                    self.set_focused_index(Some(0));
+                    return true;
+                }
+                let direction = match event.keyCode() {
+                    123 => FavoriteDirection::Left,
+                    124 => FavoriteDirection::Right,
+                    125 => FavoriteDirection::Down,
+                    _ => FavoriteDirection::Up,
+                };
+                self.move_focus(direction);
+                true
+            }
+            115 => {
+                if !was_keyboard {
+                    iv.keyboard_focus.set(true);
+                    self.setNeedsDisplay(true);
+                }
+                self.set_focused_index(Some(0));
+                true
+            }
+            119 => {
+                if !was_keyboard {
+                    iv.keyboard_focus.set(true);
+                    self.setNeedsDisplay(true);
+                }
+                self.set_focused_index(Some(count - 1));
+                true
+            }
+            36 | 49 | 76 => {
+                // Return, Space, or keypad Enter opens the focused favorite.
+                if let Some(current) = focused {
+                    if current < self.ivars().tiles.borrow().len() {
+                        crate::app::open_favorite(current);
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Update the favorites grid (first 8 bookmarks).
     pub fn set_favorites(&self, bookmarks: &[Bookmark], favicons: &[Option<Retained<NSImage>>]) {
         let tiles: Vec<FavoriteTile> = bookmarks
             .iter()
-            .take(8)
+            .take(FAVORITE_MAX_COUNT)
             .enumerate()
             .map(|(i, b)| FavoriteTile {
                 title: if b.title.trim().is_empty() {
@@ -1953,7 +2547,28 @@ impl StartPageView {
                 favicon: favicons.get(i).and_then(|f| f.clone()),
             })
             .collect();
-        *self.ivars().tiles.borrow_mut() = tiles;
+        let mtm = MainThreadMarker::new().expect("main thread");
+        let parent = Weak::new(self);
+        let a11y_tiles: Vec<Retained<FavoriteAccessibilityElement>> = tiles
+            .iter()
+            .enumerate()
+            .map(|(i, tile)| {
+                FavoriteAccessibilityElement::new(parent.clone(), i, &tile.title, mtm)
+            })
+            .collect();
+        {
+            let iv = self.ivars();
+            *iv.tiles.borrow_mut() = tiles;
+            *iv.a11y_tiles.borrow_mut() = a11y_tiles;
+            let count = iv.tiles.borrow().len();
+            if let Some(focused) = iv.focused.get() {
+                if count == 0 {
+                    iv.focused.set(None);
+                } else if focused >= count {
+                    iv.focused.set(Some(count - 1));
+                }
+            }
+        }
         let size = self.ivars().size.get();
         self.recompute_tiles(size.width, size.height);
         self.setNeedsDisplay(true);
@@ -1971,49 +2586,25 @@ impl StartPageView {
         }
     }
 
-    fn layout_metrics(&self, width: f64, height: f64) -> (f64, f64, f64, f64, f64) {
-        let _ = (width, height);
-        let header = self.ivars().header_height.get();
-        let unobscured = (height - header).max(1.0);
-        let title_top = (header + unobscured * 0.16).floor();
-        let title_band = 54.0;
-        let subtitle_top = title_top + title_band + 4.0;
-        let subtitle_band = 22.0;
-        let section_top = subtitle_top + subtitle_band + 30.0;
-        let tiles_top = section_top + 24.0;
-        (title_top, title_band, subtitle_top, section_top, tiles_top)
+    fn layout_metrics(&self, height: f64, rows: usize) -> StartPageLayout {
+        start_page_layout(self.ivars().header_height.get(), height, rows)
     }
 
     fn recompute_tiles(&self, width: f64, height: f64) {
-        let tiles = self.ivars().tiles.borrow();
-        let n = tiles.len();
-        if n == 0 || width <= 1.0 || height <= 1.0 {
-            self.ivars().tile_rects.borrow_mut().clear();
-            return;
-        }
-        let (_, _, _, _, tiles_top) = self.layout_metrics(width, height);
-        let cols = n.min(4);
-        let mut rects = Vec::with_capacity(n);
-        for i in 0..n {
-            let row = i / cols;
-            let col = i % cols;
-            // Center the last row when it is not full.
-            let in_row = if row == n / cols && n % cols != 0 {
-                n % cols
+        let rects = {
+            let tiles = self.ivars().tiles.borrow();
+            let n = tiles.len();
+            if n == 0 || width <= 1.0 || height <= 1.0 {
+                Vec::new()
             } else {
-                cols
-            };
-            let row_w = in_row as f64 * FAVORITE_CELL_W
-                + (in_row as f64 - 1.0) * FAVORITE_GAP_X;
-            let row_x = ((width - row_w) / 2.0).floor().max(8.0);
-            let x = row_x + col as f64 * (FAVORITE_CELL_W + FAVORITE_GAP_X);
-            let y = tiles_top + row as f64 * (FAVORITE_CELL_H + FAVORITE_GAP_Y);
-            rects.push(NSRect::new(
-                NSPoint::new(x, y),
-                NSSize::new(FAVORITE_CELL_W, FAVORITE_CELL_H),
-            ));
-        }
+                let cols = n.min(FAVORITE_MAX_COLUMNS);
+                let rows = (n + cols - 1) / cols;
+                let metrics = self.layout_metrics(height, rows);
+                favorite_grid_layout(n, width, metrics.tiles_top)
+            }
+        };
         *self.ivars().tile_rects.borrow_mut() = rects;
+        self.invalidate_cursor_rects();
     }
 
     fn draw_backdrop(&self) {
@@ -2032,21 +2623,21 @@ impl StartPageView {
             return;
         }
 
-        // Ambient, native-drawn color field behind the start page so glass
-        // chips and the address pill have something soft and rich to refract
-        // even before any page is loaded.
+        // Ambient, native-drawn color field behind the start page. Muted
+        // slate, indigo, teal, and rose tones keep the page quiet while the
+        // glass chrome still has gentle color to refract.
         let max_dim = w.max(h);
         let blobs = [
-            (0.16, 0.10, 0.52, NSColor::systemBlueColor(), 0.24_f64),
-            (0.86, 0.14, 0.46, NSColor::systemPurpleColor(), 0.20),
-            (0.74, 0.88, 0.58, NSColor::systemTealColor(), 0.17),
-            (0.12, 0.86, 0.44, NSColor::systemPinkColor(), 0.13),
+            (0.16, 0.10, 0.54, (0.38_f64, 0.46_f64, 0.66_f64), 0.15_f64),
+            (0.86, 0.14, 0.48, (0.49_f64, 0.44_f64, 0.64_f64), 0.12_f64),
+            (0.74, 0.88, 0.60, (0.34_f64, 0.52_f64, 0.56_f64), 0.10_f64),
+            (0.12, 0.86, 0.46, (0.60_f64, 0.46_f64, 0.50_f64), 0.07_f64),
         ];
-        for (fx, fy, radius_factor, color, alpha) in blobs {
-            let start = color.colorWithAlphaComponent(alpha);
+        for (fx, fy, radius_factor, (red, green, blue), alpha) in blobs {
+            let color = NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, alpha);
             let end = color.colorWithAlphaComponent(0.0);
             if let Some(g) =
-                NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &start, &end)
+                NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &color, &end)
             {
                 let center = NSPoint::new(w * fx, h * fy);
                 g.drawFromCenter_radius_toCenter_radius_options(
@@ -2068,69 +2659,29 @@ impl StartPageView {
         if w <= 1.0 || h <= 1.0 {
             return;
         }
-        let (title_top, title_band, subtitle_top, section_top, _) = self.layout_metrics(w, h);
-
-        // Flint wordmark, optically centered in its band.
-        let title_rect = util::optical_text_rect_y(
-            0.0,
-            title_top,
-            w,
-            title_band,
-            &iv.title_font,
-        );
-        util::draw_text(
-            crate::config::APP_NAME,
-            title_rect,
-            &iv.title_font,
-            &NSColor::labelColor(),
-            NSTextAlignment::Center,
-            NSLineBreakMode::ByTruncatingTail,
-        );
-
-        // Quiet centered subtitle; the favorites grid below carries the
-        // bookmarks and their favicons.
-        let subtitle = "Search or enter a website";
-        let subtitle_rect = util::optical_text_rect_y(
-            0.0,
-            subtitle_top,
-            w,
-            22.0,
-            &iv.subtitle_font,
-        );
-        util::draw_text(
-            subtitle,
-            subtitle_rect,
-            &iv.subtitle_font,
-            &NSColor::secondaryLabelColor(),
-            NSTextAlignment::Center,
-            NSLineBreakMode::ByTruncatingTail,
-        );
-
         let tiles = iv.tiles.borrow();
         let rects = iv.tile_rects.borrow();
+        let rows = if tiles.is_empty() {
+            0
+        } else {
+            let cols = tiles.len().min(FAVORITE_MAX_COLUMNS);
+            (tiles.len() + cols - 1) / cols
+        };
+        let metrics = self.layout_metrics(h, rows);
+
+        // Standalone adaptive Flint spark: solid black in light mode and solid
+        // white in dark mode via the system label color.
+        self.draw_brand_spark(w, metrics.logo_top);
+
         if tiles.is_empty() || rects.is_empty() {
-            let hint_rect = util::optical_text_rect_y(
-                24.0,
-                section_top + 16.0,
-                (w - 48.0).max(40.0),
-                22.0,
-                &iv.hint_font,
-            );
-            util::draw_text(
-                "Bookmark pages with ⌘D to see them here",
-                hint_rect,
-                &iv.hint_font,
-                &NSColor::secondaryLabelColor(),
-                NSTextAlignment::Center,
-                NSLineBreakMode::ByTruncatingTail,
-            );
+            self.draw_empty_state(w, metrics.section_top);
             return;
         }
 
         let first_x = rects.iter().map(|r| r.origin.x).fold(f64::INFINITY, f64::min);
         let section_rect = util::optical_text_rect_y(
             first_x,
-            section_top,
+            metrics.section_top,
             200.0,
             18.0,
             &iv.section_font,
@@ -2144,35 +2695,155 @@ impl StartPageView {
             NSLineBreakMode::ByTruncatingTail,
         );
 
+        let reduce_motion = util::reduce_motion();
+        let keyboard_focus = iv.keyboard_focus.get();
         for (i, tile) in tiles.iter().enumerate() {
             let Some(rect) = rects.get(i) else { break };
             let hovered = iv.hovered.get() == Some(i);
-            self.draw_favorite_tile(*rect, tile, hovered);
+            let pressed = iv.pressed.get() == Some(i);
+            let focused = keyboard_focus && iv.focused.get() == Some(i);
+            self.draw_favorite_tile(*rect, tile, hovered, pressed, focused, reduce_motion);
         }
+    }
+
+    fn draw_brand_spark(&self, width: f64, top: f64) {
+        let x = ((width - START_SPARK_SIZE) / 2.0).floor();
+        let path = flint_spark_path(NSPoint::new(x, top), START_SPARK_SIZE);
+        NSColor::labelColor().setFill();
+        path.fill();
+    }
+
+    /// Quiet empty state: a native keycap for `⌘D` beside concise guidance.
+    fn draw_empty_state(&self, width: f64, top: f64) {
+        let iv = self.ivars();
+        let copy = "Bookmark a page to see it here";
+        let key = "⌘D";
+        let cap_h = START_EMPTY_ROW_H;
+        let cap_radius = 6.0;
+        let key_w = (util::text_width(key, &iv.keycap_font) + 18.0)
+            .max(38.0)
+            .round();
+        let copy_w = util::text_width(copy, &iv.hint_font).ceil().max(1.0);
+        let gap = 9.0;
+        let total = key_w + gap + copy_w;
+        let x = ((width - total) / 2.0).floor().max(12.0);
+        let cap_rect = NSRect::new(NSPoint::new(x, top), NSSize::new(key_w, cap_h));
+        let cap_path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+            cap_rect,
+            cap_radius,
+            cap_radius,
+        );
+
+        NSGraphicsContext::saveGraphicsState_class();
+        let shadow = NSShadow::new();
+        shadow.setShadowOffset(NSSize::new(0.0, -1.0));
+        shadow.setShadowBlurRadius(2.0);
+        shadow.setShadowColor(Some(
+            &NSColor::blackColor().colorWithAlphaComponent(0.14),
+        ));
+        shadow.set();
+        NSColor::controlBackgroundColor().setFill();
+        cap_path.fill();
+        NSGraphicsContext::restoreGraphicsState_class();
+
+        stroke_rounded(
+            inset_rect(cap_rect, 0.5, 0.5),
+            cap_radius - 0.5,
+            &NSColor::separatorColor().colorWithAlphaComponent(0.75),
+            1.0,
+        );
+
+        let key_rect = util::optical_text_rect_y(x, top, key_w, cap_h, &iv.keycap_font);
+        util::draw_text(
+            key,
+            key_rect,
+            &iv.keycap_font,
+            &NSColor::labelColor(),
+            NSTextAlignment::Center,
+            NSLineBreakMode::ByClipping,
+        );
+
+        let copy_x = x + key_w + gap;
+        let copy_rect = util::optical_text_rect_y(copy_x, top, copy_w, cap_h, &iv.hint_font);
+        util::draw_text(
+            copy,
+            copy_rect,
+            &iv.hint_font,
+            &NSColor::secondaryLabelColor(),
+            NSTextAlignment::Left,
+            NSLineBreakMode::ByClipping,
+        );
     }
 
     /// Draw a favorite like a desktop app icon: a rounded-square favicon tile
     /// with a soft shadow and its name centered underneath. No enclosing card.
-    fn draw_favorite_tile(&self, rect: NSRect, tile: &FavoriteTile, hovered: bool) {
+    fn draw_favorite_tile(
+        &self,
+        rect: NSRect,
+        tile: &FavoriteTile,
+        hovered: bool,
+        pressed: bool,
+        focused: bool,
+        reduce_motion: bool,
+    ) {
         let iv = self.ivars();
+        let lift_y = if reduce_motion {
+            0.0
+        } else if pressed {
+            1.0
+        } else if hovered {
+            -1.0
+        } else {
+            0.0
+        };
         let icon_x = (rect.origin.x + (rect.size.width - FAVORITE_ICON_SIZE) / 2.0).floor();
         let icon_rect = NSRect::new(
-            NSPoint::new(icon_x, rect.origin.y + FAVORITE_ICON_TOP),
+            NSPoint::new(icon_x, rect.origin.y + FAVORITE_ICON_TOP + lift_y),
             NSSize::new(FAVORITE_ICON_SIZE, FAVORITE_ICON_SIZE),
         );
 
-        if hovered {
+        if hovered || pressed || focused {
             let plate = NSRect::new(
-                NSPoint::new(icon_rect.origin.x - 6.0, icon_rect.origin.y - 6.0),
-                NSSize::new(FAVORITE_ICON_SIZE + 12.0, FAVORITE_ICON_SIZE + 12.0),
+                NSPoint::new(
+                    icon_rect.origin.x - FAVORITE_PLATE_PAD,
+                    icon_rect.origin.y - FAVORITE_PLATE_PAD,
+                ),
+                NSSize::new(
+                    FAVORITE_ICON_SIZE + FAVORITE_PLATE_PAD * 2.0,
+                    FAVORITE_ICON_SIZE + FAVORITE_PLATE_PAD * 2.0,
+                ),
             );
-            NSColor::labelColor().colorWithAlphaComponent(0.06).setFill();
+            let plate_radius = FAVORITE_ICON_RADIUS + 5.0;
             let plate_path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
                 plate,
-                FAVORITE_ICON_RADIUS + 5.0,
-                FAVORITE_ICON_RADIUS + 5.0,
+                plate_radius,
+                plate_radius,
             );
+            let fill = if focused {
+                NSColor::controlAccentColor().colorWithAlphaComponent(0.12)
+            } else if pressed {
+                NSColor::labelColor().colorWithAlphaComponent(0.10)
+            } else {
+                NSColor::labelColor().colorWithAlphaComponent(0.055)
+            };
+            fill.setFill();
             plate_path.fill();
+            if focused {
+                stroke_rounded(
+                    inset_rect(plate, 1.0, 1.0),
+                    plate_radius - 1.0,
+                    &NSColor::controlAccentColor().colorWithAlphaComponent(0.9),
+                    2.0,
+                );
+            } else if hovered {
+                stroke_rounded(
+                    inset_rect(plate, 0.5, 0.5),
+                    plate_radius - 0.5,
+                    &NSColor::labelColor()
+                        .colorWithAlphaComponent(if pressed { 0.12 } else { 0.07 }),
+                    0.75,
+                );
+            }
         }
 
         let tile_path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
@@ -2182,14 +2853,23 @@ impl StartPageView {
         );
 
         // Opaque system-colored underlay gives every favicon an app-icon
-        // silhouette and casts a soft desktop-style shadow.
+        // silhouette and casts a soft desktop-style shadow. Reduce Motion keeps
+        // the resting shadow instead of lifting or sinking the tile.
+        let (shadow_dy, shadow_blur, shadow_alpha) = if reduce_motion {
+            (-2.0, 7.0, if focused { 0.20 } else { 0.17 })
+        } else if pressed {
+            (-1.0, 4.0, 0.15)
+        } else if hovered {
+            (-3.5, 10.0, 0.24)
+        } else {
+            (-2.0, 7.0, 0.17)
+        };
         NSGraphicsContext::saveGraphicsState_class();
         let shadow = NSShadow::new();
-        shadow.setShadowOffset(NSSize::new(0.0, if hovered { -3.0 } else { -2.0 }));
-        shadow.setShadowBlurRadius(if hovered { 9.0 } else { 7.0 });
+        shadow.setShadowOffset(NSSize::new(0.0, shadow_dy));
+        shadow.setShadowBlurRadius(shadow_blur);
         shadow.setShadowColor(Some(
-            &NSColor::blackColor()
-                .colorWithAlphaComponent(if hovered { 0.26 } else { 0.18 }),
+            &NSColor::blackColor().colorWithAlphaComponent(shadow_alpha),
         ));
         shadow.set();
         NSColor::controlBackgroundColor().setFill();
@@ -2247,21 +2927,35 @@ impl StartPageView {
             FAVORITE_ICON_RADIUS - 0.5,
             FAVORITE_ICON_RADIUS - 0.5,
         );
+        let ring_alpha = if focused {
+            0.6
+        } else if pressed {
+            0.6
+        } else if hovered {
+            0.55
+        } else {
+            0.38
+        };
         NSColor::separatorColor()
-            .colorWithAlphaComponent(if hovered { 0.55 } else { 0.38 })
+            .colorWithAlphaComponent(ring_alpha)
             .setStroke();
         ring.setLineWidth(0.75);
         ring.stroke();
 
-        let label_top = icon_rect.origin.y + FAVORITE_ICON_SIZE + FAVORITE_LABEL_GAP;
-        let label_rect = util::optical_text_rect_y(
-            rect.origin.x + 2.0,
-            label_top,
-            (rect.size.width - 4.0).max(1.0),
-            FAVORITE_LABEL_H,
-            &iv.tile_font,
+        // Two-line centered label, anchored under the resting icon position.
+        let label_top =
+            rect.origin.y + FAVORITE_ICON_TOP + FAVORITE_ICON_SIZE + FAVORITE_LABEL_GAP;
+        let label_rect = NSRect::new(
+            NSPoint::new(
+                rect.origin.x + FAVORITE_LABEL_PAD,
+                label_top,
+            ),
+            NSSize::new(
+                (rect.size.width - FAVORITE_LABEL_PAD * 2.0).max(1.0),
+                FAVORITE_LABEL_H,
+            ),
         );
-        util::draw_text(
+        util::draw_text_multiline(
             &tile.title,
             label_rect,
             &iv.tile_font,
@@ -2849,5 +3543,80 @@ impl OverviewView {
         if let Some(window) = self.window() {
             window.makeFirstResponder(Some(&*self.ivars().search));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn favorite_grid_centers_partial_last_row() {
+        let rects = favorite_grid_layout(6, 800.0, 100.0);
+        assert_eq!(rects.len(), 6);
+        assert_eq!(rects[0].origin, NSPoint::new(106.0, 100.0));
+        assert_eq!(rects[1].origin, NSPoint::new(258.0, 100.0));
+        assert_eq!(rects[3].origin, NSPoint::new(562.0, 100.0));
+        // Two remaining favorites center under the middle columns.
+        assert_eq!(rects[4].origin, NSPoint::new(258.0, 232.0));
+        assert_eq!(rects[5].origin, NSPoint::new(410.0, 232.0));
+        assert_eq!(rects[4].size, NSSize::new(132.0, 114.0));
+    }
+
+    #[test]
+    fn favorite_grid_caps_at_four_columns() {
+        let rects = favorite_grid_layout(8, 720.0, 120.0);
+        assert_eq!(rects.len(), 8);
+        assert_eq!(rects[0].origin.y, 120.0);
+        assert_eq!(rects[3].origin.y, 120.0);
+        assert_eq!(rects[4].origin.y, 120.0 + 114.0 + 18.0);
+        assert!(rects.iter().all(|rect| rect.origin.x >= 8.0));
+        assert!(rects.iter().all(|rect| rect.origin.x + rect.size.width <= 712.0));
+    }
+
+    #[test]
+    fn arrow_navigation_moves_spatially_without_diagonal_jumps() {
+        let rects = favorite_grid_layout(6, 800.0, 100.0);
+        let right = |i| favorite_direction_target(&rects, i, FavoriteDirection::Right);
+        let left = |i| favorite_direction_target(&rects, i, FavoriteDirection::Left);
+        let up = |i| favorite_direction_target(&rects, i, FavoriteDirection::Up);
+        let down = |i| favorite_direction_target(&rects, i, FavoriteDirection::Down);
+
+        assert_eq!(right(0), 1);
+        assert_eq!(right(3), 3);
+        assert_eq!(right(4), 5);
+        assert_eq!(left(1), 0);
+        assert_eq!(left(4), 4);
+        assert_eq!(left(5), 4);
+
+        // The centered partial row aligns under columns 1 and 2.
+        assert_eq!(down(1), 4);
+        assert_eq!(down(2), 5);
+        assert_eq!(down(3), 5);
+        assert_eq!(up(4), 1);
+        assert_eq!(up(5), 2);
+        assert_eq!(up(0), 0);
+        assert_eq!(down(4), 4);
+    }
+
+    #[test]
+    fn short_windows_fit_two_favorite_rows() {
+        let layout = start_page_layout(88.0, 480.0, 2);
+        let last_row_top = layout.tiles_top + FAVORITE_CELL_H + FAVORITE_GAP_Y;
+        let bottom = last_row_top + FAVORITE_CELL_H;
+        assert!(layout.logo_top >= 88.0 + START_TOP_INSET - 0.01);
+        assert!(bottom <= 480.0 - START_BOTTOM_MARGIN + 0.01);
+        assert_eq!(
+            layout.section_top,
+            layout.logo_top + START_SPARK_SIZE + START_SPARK_GAP
+        );
+        assert_eq!(layout.tiles_top, layout.section_top + START_TILES_GAP);
+    }
+
+    #[test]
+    fn tall_windows_place_spark_in_upper_third() {
+        let layout = start_page_layout(88.0, 780.0, 2);
+        let preferred = (88.0 + (780.0 - 88.0) * 0.16_f64).floor();
+        assert_eq!(layout.logo_top, preferred);
     }
 }
