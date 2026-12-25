@@ -2,6 +2,8 @@
 
 pub const RETRY_SCHEME: &str = "flint-retry:";
 
+const DEFAULT_HEADING: &str = "Flint couldn’t open this page";
+
 fn escape_html(input: &str) -> String {
     let mut out = String::with_capacity(input.len() + 16);
     for c in input.chars() {
@@ -53,186 +55,293 @@ pub fn decode_retry_target(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Minimal failed-navigation page inspired by Chrome's plain error layout
-/// and refined with native Apple typography and system colors. Content is a
-/// single centered column on a flat adaptive surface: a quiet line glyph,
-/// concise copy, the failed URL, and one Retry action. No ambient fields,
-/// glass cards, scripts, or privileged APIs. Follows the system light/dark
-/// appearance via `color-scheme`. The Retry button is a `flint-retry:` link
-/// intercepted by the navigation delegate.
+/// Native failed-navigation page for Flint. A compact, non-scrolling state is
+/// centered in the web view on a flat porcelain (light) or obsidian (dark)
+/// surface: Flint's fractured-spark mark, a plain heading and reason, the
+/// failed URL in quiet monospace, and one Try Again action. No scripts,
+/// external resources, or diagnostic claims beyond recognized errors. Retry
+/// remains a `flint-retry:` link intercepted by the navigation delegate and is
+/// omitted when there is no URL to retry.
 pub fn error_page(url: &str, detail: &str) -> String {
-    let raw_url = url;
+    let raw_url = url.trim();
     let escaped_url = escape_html(raw_url);
-    let escaped_detail = escape_html(detail);
-    let hint = if detail.to_ascii_lowercase().contains("address") {
-        "Check the address for typos, then try again."
+    let detail_trimmed = detail.trim();
+    let lower = detail.to_ascii_lowercase();
+
+    let invalid_url = lower.contains("address is not valid")
+        || lower.contains("invalid url")
+        || lower.contains("unsupported url")
+        || lower.contains("url can't be shown")
+        || lower.contains("url can’t be shown");
+    let offline = lower.contains("offline")
+        || lower.contains("not connected to the internet")
+        || lower.contains("internet connection appears");
+    let timed_out = lower.contains("timed out") || lower.contains("timeout");
+    let host_missing = lower.contains("specified hostname")
+        || lower.contains("hostname could not be found")
+        || lower.contains("could not find the server")
+        || lower.contains("could not resolve")
+        || lower.contains("name not resolved")
+        || lower.contains("host not found");
+    let certificate = lower.contains("certificate")
+        || lower.contains("server trust")
+        || lower.contains("secure connection")
+        || lower.contains("ssl");
+    let refused = lower.contains("refused")
+        || lower.contains("could not connect")
+        || lower.contains("cannot connect");
+
+    let (heading, reason) = if invalid_url {
+        (
+            "That address doesn’t look right",
+            "Check the address for typos, then try again.".to_string(),
+        )
+    } else if offline {
+        (
+            "You’re offline",
+            "Connect to the internet, then try again.".to_string(),
+        )
+    } else if timed_out {
+        (
+            DEFAULT_HEADING,
+            "The server took too long to respond.".to_string(),
+        )
+    } else if host_missing {
+        (
+            DEFAULT_HEADING,
+            "The server’s address couldn’t be found.".to_string(),
+        )
+    } else if certificate {
+        (
+            "This connection isn’t secure",
+            "A secure connection couldn’t be established.".to_string(),
+        )
+    } else if refused {
+        (
+            DEFAULT_HEADING,
+            "The server refused the connection.".to_string(),
+        )
+    } else if detail_trimmed.is_empty() {
+        (DEFAULT_HEADING, "The page didn’t load.".to_string())
     } else {
-        "Check your connection and try again."
+        (DEFAULT_HEADING, escape_html(detail_trimmed))
     };
-    let retry_href = if raw_url.trim().is_empty() {
+
+    let retry_href = if raw_url.is_empty() {
         String::new()
     } else {
         // Encode the original URL (not the HTML-escaped display copy) and then
         // escape the result for safe inclusion in the `href` attribute.
-        escape_html(&format!("{RETRY_SCHEME}{}", encode_retry_target(raw_url.trim())))
+        escape_html(&format!(
+            "{RETRY_SCHEME}{}",
+            encode_retry_target(raw_url)
+        ))
     };
-    let url_block = if raw_url.trim().is_empty() {
-        String::new()
-    } else {
+    let has_retry = !retry_href.is_empty();
+    let url_block = if has_retry {
         format!(r#"<p class="url">{escaped_url}</p>"#)
-    };
-    let retry_block = if retry_href.is_empty() {
+    } else {
         String::new()
-    } else {
+    };
+    let actions = if has_retry {
         format!(
-            r#"<p class="actions"><a class="retry" href="{retry_href}">Try Again</a></p>"#
+            r#"<div class="actions"><a class="retry" href="{retry_href}">Try Again</a></div>"#
         )
-    };
-    let retry_css = if retry_href.is_empty() {
-        ""
     } else {
-        r#"
-  .actions { margin: 28px 0 0; }
-  a.retry {
-    display: inline-flex; align-items: center; justify-content: center;
-    min-width: 148px; height: 44px; padding: 0 26px; border-radius: 999px;
-    background: var(--button-bg); color: var(--button-text); text-decoration: none;
-    font-size: 15px; font-weight: 600; letter-spacing: -0.012em;
-    -webkit-user-select: none; user-select: none;
-    transition: background-color 120ms ease, transform 120ms ease;
-  }
-  a.retry:hover { background: var(--button-bg-hover); }
-  a.retry:active { background: var(--button-bg-active); transform: scale(.98); }
-  a.retry:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
-  @media (prefers-reduced-motion: reduce) {
-    a.retry { transition: none; }
-    a.retry:active { transform: none; }
-  }"#
+        String::new()
     };
+
     format!(
         r##"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Can’t open this page</title>
-<style>
-  :root {{
+<meta name="color-scheme" content="light dark">
+<title>{heading}</title>
+<style>{css}</style>
+</head>
+<body>
+  <main class="error">
+    <svg class="mark" viewBox="176 176 672 672" aria-hidden="true" focusable="false">
+      <defs>
+        <path id="flint-spark" fill-rule="evenodd" d="M512 224 C538 396 628 486 800 512 C628 538 538 628 512 800 C486 628 396 538 224 512 C396 486 486 396 512 224 Z M512 388 C499 462 462 499 388 512 C462 525 499 562 512 636 C525 562 562 525 636 512 C562 499 525 462 512 388 Z"/>
+        <mask id="flint-break">
+          <rect width="1024" height="1024" fill="white"/>
+          <polygon points="560,120 660,120 464,904 364,904" fill="black"/>
+        </mask>
+      </defs>
+      <use href="#flint-spark" mask="url(#flint-break)" fill="currentColor"/>
+    </svg>
+    <h1>{heading}</h1>
+    <p class="reason">{reason}</p>
+    {url_block}
+    {actions}
+  </main>
+</body>
+</html>"##,
+        heading = heading,
+        css = ERROR_PAGE_CSS,
+        reason = reason,
+        url_block = url_block,
+        actions = actions,
+    )
+}
+
+const ERROR_PAGE_CSS: &str = r#"
+  :root {
     color-scheme: light dark;
-    --bg: #f5f5f7;
-    --text: #1d1d1f;
-    --secondary: #6e6e73;
-    --icon: #6e6e73;
-    --icon-bg: rgba(0, 0, 0, .045);
-    --icon-border: rgba(0, 0, 0, .06);
-    --button-bg: #0071e3;
-    --button-bg-hover: #0077ed;
-    --button-bg-active: #0068d1;
-    --button-text: #ffffff;
-    --focus: rgba(0, 113, 227, .38);
-  }}
-  @media (prefers-color-scheme: dark) {{
-    :root {{
-      --bg: #1c1c1e;
-      --text: #f5f5f7;
-      --secondary: #a1a1a6;
-      --icon: #a1a1a6;
-      --icon-bg: rgba(255, 255, 255, .065);
-      --icon-border: rgba(255, 255, 255, .075);
-      --button-bg: #0a84ff;
-      --button-bg-hover: #1a8fff;
-      --button-bg-active: #0077ed;
-    }}
-  }}
-  * {{ box-sizing: border-box; }}
-  html, body {{ min-height: 100%; margin: 0; }}
-  body {{
-    min-height: 100vh;
-    display: flex; align-items: center; justify-content: center;
-    padding: 56px clamp(28px, 6vw, 72px);
+    --bg: #f5f6f8;
+    --ink: #171c26;
+    --text: #4d5768;
+    --url: #5c6779;
+    --icon: #1f2633;
+    --button-bg: #1b2330;
+    --button-bg-hover: #2a3446;
+    --button-bg-active: #121823;
+    --button-text: #f8fafc;
+    --focus: rgba(0, 113, 227, .45);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141820;
+      --ink: #f1f4f8;
+      --text: #a7b0bf;
+      --url: #8c97a9;
+      --icon: #e6ebf2;
+      --button-bg: #eef1f6;
+      --button-bg-hover: #ffffff;
+      --button-bg-active: #d5dce7;
+      --button-text: #141820;
+      --focus: rgba(90, 169, 255, .65);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
     background: var(--bg);
     color: var(--text);
     font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
-  }}
-  .error {{
+    -webkit-text-size-adjust: 100%;
+  }
+  .error {
     width: 100%;
-    max-width: 480px;
-    text-align: center;
-  }}
-  .glyph {{
+    max-width: 420px;
+    text-align: left;
+  }
+  .mark {
     display: block;
-    width: 80px; height: 80px;
-    padding: 14px;
-    margin: 0 auto 24px;
-    border: 1px solid var(--icon-border);
-    border-radius: 23px;
-    background: var(--icon-bg);
+    width: 32px;
+    height: 32px;
+    margin: 0 0 18px;
     color: var(--icon);
-  }}
-  h1 {{
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  h1 {
     margin: 0;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
-    font-size: 32px; font-weight: 600; line-height: 1.14;
-    letter-spacing: -0.028em;
-    text-wrap: balance;
-  }}
-  .detail {{
-    margin: 14px 0 0;
-    font-size: 16.5px; font-weight: 500; line-height: 1.4;
-    letter-spacing: -0.012em;
-    color: var(--text);
-    text-wrap: balance;
-  }}
-  .url {{
-    max-width: 460px;
-    margin: 12px auto 0;
-    font-size: 12.5px; line-height: 1.55;
-    color: var(--secondary);
+    color: var(--ink);
+    font-size: 23px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.022em;
     overflow-wrap: anywhere;
-    text-wrap: pretty;
-  }}
-  .hint {{
-    max-width: 360px;
-    margin: 26px auto 0;
-    font-size: 14px; line-height: 1.45;
-    color: var(--secondary);
     text-wrap: balance;
-  }}
-  {retry_css}
-  @media (prefers-contrast: more) {{
-    .glyph {{ color: var(--text); border-color: var(--text); background: transparent; }}
-    .url, .hint {{ color: var(--text); }}
-  }}
-  @media (max-width: 520px) {{
-    body {{ padding: 40px 24px; }}
-    .glyph {{ width: 68px; height: 68px; padding: 11px; border-radius: 20px; margin-bottom: 20px; }}
-    h1 {{ font-size: 27px; }}
-    .detail {{ font-size: 15px; }}
-  }}
-</style>
-</head>
-<body>
-  <main class="error">
-    <svg class="glyph" viewBox="0 0 40 40" role="img" aria-label="Page unavailable">
-      <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"
-        d="M11.5 5h10.6L29.5 12.4V33a2 2 0 0 1-2 2h-16a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/>
-      <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"
-        d="M22 5v5.4a2 2 0 0 0 2 2h5.5"/>
-      <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
-        d="M20.5 18.5v5.5"/>
-      <circle cx="20.5" cy="28.5" r="1" fill="currentColor"/>
-    </svg>
-    <h1>Can’t open this page</h1>
-    <p class="detail">{escaped_detail}</p>
-    {url_block}
-    <p class="hint">{hint}</p>
-    {retry_block}
-  </main>
-</body>
-</html>"##
-    )
-}
+  }
+  .reason {
+    margin: 8px 0 0;
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+  }
+  .url {
+    margin: 10px 0 0;
+    color: var(--url);
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  .actions { margin-top: 20px; }
+  a.retry {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 34px;
+    padding: 0 16px;
+    border-radius: 8px;
+    background: var(--button-bg);
+    color: var(--button-text);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.008em;
+    text-decoration: none;
+    -webkit-user-select: none;
+    user-select: none;
+    transition: background-color 120ms ease;
+  }
+  a.retry:hover { background: var(--button-bg-hover); }
+  a.retry:active { background: var(--button-bg-active); }
+  a.retry:focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+  @media (prefers-contrast: more) {
+    :root {
+      --bg: #ffffff;
+      --ink: #000000;
+      --text: #1a1f29;
+      --url: #1a1f29;
+      --icon: #000000;
+      --button-bg: #000000;
+      --button-bg-hover: #000000;
+      --button-bg-active: #000000;
+      --button-text: #ffffff;
+    }
+  }
+  @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1016;
+      --ink: #ffffff;
+      --text: #f2f5f9;
+      --url: #e0e6ef;
+      --icon: #ffffff;
+      --button-bg: #ffffff;
+      --button-bg-hover: #ffffff;
+      --button-bg-active: #ffffff;
+      --button-text: #0d1016;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    a.retry { transition: none; }
+  }
+  @media (max-width: 420px) {
+    body { padding: 20px; }
+    h1 { font-size: 21px; }
+  }
+  @media (max-height: 360px) {
+    body { padding: 16px; }
+    .mark { width: 24px; height: 24px; margin-bottom: 12px; }
+    h1 { font-size: 20px; }
+    .reason { margin-top: 6px; font-size: 13px; }
+    .url { margin-top: 6px; font-size: 11.5px; }
+    .actions { margin-top: 14px; }
+  }
+"#;
 
 #[cfg(test)]
 mod tests {
@@ -251,17 +360,98 @@ mod tests {
 
     #[test]
     fn error_page_has_retry_link_and_escapes() {
-        let html = error_page("https://example.com/?a=1&b=2", "offline <x>");
+        let html = error_page(
+            "https://example.com/?a=1&b=2",
+            "The network connection was lost.",
+        );
         assert!(html.contains("flint-retry:https%3A%2F%2Fexample.com%2F%3Fa%3D1%26b%3D2"));
         assert!(html.contains("https://example.com/?a=1&amp;b=2"));
-        assert!(html.contains("offline &lt;x&gt;"));
-        assert!(html.contains("aria-label=\"Page unavailable\""));
-        assert!(html.contains("Can’t open this page"));
-        assert!(html.contains("Try Again"));
+        assert!(html.contains("The network connection was lost."));
+        assert!(html.contains("<h1>Flint couldn’t open this page</h1>"));
+        assert!(html.contains(">Try Again</a>"));
+        assert_eq!(html.matches("href=\"").count(), 2);
+        assert_eq!(html.matches("<a ").count(), 1);
+        assert!(!html.contains("<script"));
+
+        let escaped = error_page(
+            "https://example.com/?a=1&b=2",
+            "The connection <x> was lost.",
+        );
+        assert!(escaped.contains("The connection &lt;x&gt; was lost."));
+        assert!(!escaped.contains("<x>"));
+
+        let attr = error_page(
+            "https://example.com/\" onmouseover=\"x",
+            "The network connection was lost.",
+        );
+        assert!(!attr.contains("\" onmouseover=\"x"));
+        assert!(attr.contains("&quot; onmouseover=&quot;x"));
+
         let empty = error_page("", "x");
         assert!(!empty.contains("flint-retry:"));
         assert!(!empty.contains("class=\"url\""));
         assert!(!empty.contains("class=\"actions\""));
+        assert!(!empty.contains("Try Again"));
+        assert!(empty.contains("<h1>Flint couldn’t open this page</h1>"));
+        assert!(empty.contains("<p class=\"reason\">x</p>"));
+
+        let blank = error_page("   ", "x");
+        assert!(!blank.contains("flint-retry:"));
+        assert!(!blank.contains("class=\"actions\""));
+    }
+
+    #[test]
+    fn error_page_maps_common_errors() {
+        let refused = error_page("http://localhost:56383/", "Could not connect to the server.");
+        assert!(refused.contains("<h1>Flint couldn’t open this page</h1>"));
+        assert!(refused.contains("<p class=\"reason\">The server refused the connection.</p>"));
+
+        let dns = error_page(
+            "https://missing.example/path",
+            "A server with the specified hostname could not be found.",
+        );
+        assert!(dns.contains(
+            "<p class=\"reason\">The server’s address couldn’t be found.</p>"
+        ));
+
+        let timed = error_page("https://slow.example/", "The request timed out.");
+        assert!(timed.contains(
+            "<p class=\"reason\">The server took too long to respond.</p>"
+        ));
+
+        let offline = error_page(
+            "https://example.com/",
+            "The Internet connection appears to be offline.",
+        );
+        assert!(offline.contains("<h1>You’re offline</h1>"));
+        assert!(offline.contains("<title>You’re offline</title>"));
+        assert!(offline.contains(
+            "<p class=\"reason\">Connect to the internet, then try again.</p>"
+        ));
+        assert!(offline.contains("Try Again"));
+
+        let invalid = error_page("http://exa mple", "The address is not valid.");
+        assert!(invalid.contains("<h1>That address doesn’t look right</h1>"));
+        assert!(invalid.contains(
+            "<p class=\"reason\">Check the address for typos, then try again.</p>"
+        ));
+
+        let cert = error_page(
+            "https://self-signed.example/",
+            "The certificate for this server is invalid.",
+        );
+        assert!(cert.contains("<h1>This connection isn’t secure</h1>"));
+        assert!(cert.contains(
+            "<p class=\"reason\">A secure connection couldn’t be established.</p>"
+        ));
+
+        let unknown = error_page("https://example.com/", "  Something unexpected stopped the load.  ");
+        assert!(unknown.contains(
+            "<p class=\"reason\">Something unexpected stopped the load.</p>"
+        ));
+
+        let blank_detail = error_page("https://example.com/", "   ");
+        assert!(blank_detail.contains("<p class=\"reason\">The page didn’t load.</p>"));
     }
 
     #[test]
@@ -269,12 +459,29 @@ mod tests {
         let html = error_page("http://localhost:8080/missing", "Could not connect to the server.");
         assert!(html.contains("color-scheme: light dark"));
         assert!(html.contains("prefers-color-scheme: dark"));
+        assert!(html.contains("prefers-contrast: more"));
         assert!(html.contains("prefers-reduced-motion: reduce"));
+        assert!(html.contains("overflow: hidden"));
+        assert!(html.contains("overscroll-behavior: none"));
         assert!(html.contains("overflow-wrap: anywhere"));
-        assert!(html.contains("align-items: center; justify-content: center"));
-        assert!(html.contains("text-align: center"));
+        assert!(html.contains("max-width: 420px"));
+        assert!(!html.contains("grid"));
+        // Flint's own fractured-spark mark, not a third-party broken-page glyph.
+        assert!(html.contains("id=\"flint-spark\""));
+        assert!(html.contains("id=\"flint-break\""));
+        assert!(html.contains("use href=\"#flint-spark\""));
+        // Native, restrained palette and type scale; no Chrome-style error-page cues.
+        assert!(html.contains("height: 34px"));
+        assert!(html.contains("font-size: 23px"));
+        assert!(!html.contains("This site can’t be reached"));
+        assert!(!html.contains("ERR_"));
+        assert!(!html.contains("Try:"));
+        assert!(!html.contains("Reload"));
+        assert!(!html.contains("#1a73e8"));
+        assert!(!html.contains("#8ab4f8"));
         assert!(!html.contains("backdrop-filter"));
         assert!(!html.contains("radial-gradient"));
+        assert!(!html.contains("linear-gradient"));
         assert!(!html.contains("class=\"card\""));
         assert!(!html.contains("class=\"ambient\""));
         assert!(!html.contains("<script"));
