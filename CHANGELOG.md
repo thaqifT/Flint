@@ -4,6 +4,16 @@ All notable changes to Flint are recorded here. Flint follows [Semantic Versioni
 
 ## [Unreleased]
 
+### Added
+
+- `File > Open File…` (`⌘O`) for opening local HTML, PDF, image, and text files in a tab.
+- `View > Force Reload` (`⌥⌘R`), plus `Tab Layout` and `Appearance` submenus with live checkmarks.
+- Help menu links for Flint Help, Keyboard Shortcuts, Release Notes, and reporting an issue.
+
+### Changed
+
+- Cleaned up the menu bar: removed duplicate Help entries, duplicate Next/Previous Tab pairs, and the single-window `Cycle Through Windows` item.
+
 ## [1.0.0] - 2026-12-25
 
 First stable release.

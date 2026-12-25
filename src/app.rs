@@ -13,7 +13,7 @@ use objc2_app_kit::{
     NSButton, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent, NSEventMask,
     NSFocusRingType, NSFont, NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSGlassEffectView, NSGlassEffectViewStyle, NSImage, NSImageView, NSLineBreakMode, NSMenu,
-    NSMenuItem, NSPopUpButton, NSPopover, NSPopoverBehavior, NSPrintInfo,
+    NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPopUpButton, NSPopover, NSPopoverBehavior, NSPrintInfo,
     NSResponder, NSReturnTextMovement, NSScreen, NSSearchField,
     NSSearchFieldDelegate, NSTextAlignment, NSTextField, NSTextFieldDelegate,
     NSTextMovementUserInfoKey, NSTextView, NSView, NSViewController, NSWindow, NSWindowButton,
@@ -472,15 +472,60 @@ define_class!(
             }
         }
 
-        #[unsafe(method(cycleWindows:))]
-        fn cycle_windows_action(&self, _sender: Option<&AnyObject>) {
-            cycle_windows();
-        }
-
         // ---- extra menu / toolbar actions ----
         #[unsafe(method(openSettings:))]
         fn open_settings_action(&self, _sender: Option<&AnyObject>) {
             open_settings_window();
+        }
+
+        #[unsafe(method(openFile:))]
+        fn open_file_action(&self, _sender: Option<&AnyObject>) {
+            open_file_dialog();
+        }
+
+        #[unsafe(method(forceReload:))]
+        fn force_reload_action(&self, _sender: Option<&AnyObject>) {
+            force_reload_active();
+        }
+
+        #[unsafe(method(selectTabLayout:))]
+        fn select_tab_layout_action(&self, sender: Option<&AnyObject>) {
+            if let Some(item) = sender.and_then(|obj| obj.downcast_ref::<NSMenuItem>()) {
+                let layout = TabLayout::from_index(item.tag().max(0) as usize);
+                if with_state(|s| s.settings.tab_layout != layout) {
+                    set_tab_layout(layout);
+                }
+            }
+        }
+
+        #[unsafe(method(selectAppearance:))]
+        fn select_appearance_action(&self, sender: Option<&AnyObject>) {
+            if let Some(item) = sender.and_then(|obj| obj.downcast_ref::<NSMenuItem>()) {
+                let appearance = settings::Appearance::from_index(item.tag().max(0) as usize);
+                if with_state(|s| s.settings.appearance != appearance) {
+                    set_appearance(appearance);
+                }
+            }
+        }
+
+        #[unsafe(method(openHelp:))]
+        fn open_help_action(&self, _sender: Option<&AnyObject>) {
+            open_help_link(config::HELP_URL);
+        }
+
+        #[unsafe(method(openShortcuts:))]
+        fn open_shortcuts_action(&self, _sender: Option<&AnyObject>) {
+            open_help_link(config::SHORTCUTS_URL);
+        }
+
+        #[unsafe(method(openReleaseNotes:))]
+        fn open_release_notes_action(&self, _sender: Option<&AnyObject>) {
+            open_help_link(config::RELEASES_URL);
+        }
+
+        #[unsafe(method(reportIssue:))]
+        fn report_issue_action(&self, _sender: Option<&AnyObject>) {
+            open_help_link(config::ISSUES_URL);
         }
 
         #[unsafe(method(reopenClosedTab:))]
@@ -2765,10 +2810,21 @@ fn navigate_active(url: String) {
 
     match NSURL::URLWithString(&nsstr(&url)) {
         Some(nsurl) => {
-            util::debug_log(format!("loadRequest {url}"));
-            let request = NSURLRequest::requestWithURL(&nsurl);
-            let result = unsafe { webview.loadRequest(&request) };
-            util::debug_log(format!("loadRequest returned {}", result.is_some()));
+            if nsurl.isFileURL() {
+                util::debug_log(format!("loadFileURL {url}"));
+                let access = nsurl
+                    .URLByDeletingLastPathComponent()
+                    .unwrap_or_else(|| nsurl.clone());
+                let result = unsafe {
+                    webview.loadFileURL_allowingReadAccessToURL(&nsurl, &access)
+                };
+                util::debug_log(format!("loadFileURL returned {}", result.is_some()));
+            } else {
+                util::debug_log(format!("loadRequest {url}"));
+                let request = NSURLRequest::requestWithURL(&nsurl);
+                let result = unsafe { webview.loadRequest(&request) };
+                util::debug_log(format!("loadRequest returned {}", result.is_some()));
+            }
         }
         None => {
             util::debug_log("NSURL::URLWithString returned None");
@@ -2846,6 +2902,74 @@ fn reload_active() {
     });
     let _ = unsafe { webview.reload() };
     refresh_chrome(false);
+}
+
+fn force_reload_active() {
+    let info = with_state(|s| {
+        s.tabs
+            .get(s.active)
+            .map(|t| (t.url.clone(), t.webview.clone(), t.error_page))
+    });
+    let Some((url, webview, error_page)) = info else {
+        return;
+    };
+
+    if error_page {
+        if !url.is_empty() {
+            navigate_active(url);
+        }
+        return;
+    }
+
+    let Some(webview) = webview else {
+        if !url.is_empty() {
+            navigate_active(url);
+        }
+        return;
+    };
+
+    with_state_mut(|s| {
+        let active = s.active;
+        if let Some(tab) = s.tabs.get_mut(active) {
+            tab.loading = true;
+            tab.progress = 0.08;
+            tab.error_page = false;
+        }
+    });
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let _ = unsafe { webview.reloadFromOrigin() };
+    } else {
+        let _ = unsafe { webview.reload() };
+    }
+    refresh_chrome(false);
+}
+
+fn open_file_dialog() {
+    let mtm = MainThreadMarker::new().expect("main thread");
+    if with_state(|s| active_webview_is_fullscreen(s)) {
+        return;
+    }
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseFiles(true);
+    panel.setCanChooseDirectories(false);
+    panel.setAllowsMultipleSelection(true);
+    if panel.runModal() != NSModalResponseOK {
+        return;
+    }
+    let urls: Vec<String> = panel
+        .URLs()
+        .iter()
+        .filter_map(|url| url.absoluteString().map(|s| s.to_string()))
+        .collect();
+    for url in urls {
+        open_external_url(url);
+    }
+}
+
+fn open_help_link(url: &str) {
+    if let Some(nsurl) = NSURL::URLWithString(&nsstr(url)) {
+        let _ = NSWorkspace::sharedWorkspace().openURL(&nsurl);
+    }
 }
 
 fn stop_loading() {
@@ -3240,14 +3364,6 @@ fn previous_tab() {
     if len > 1 {
         activate_tab((active + len - 1) % len, true);
     }
-}
-
-fn cycle_windows() {
-    let mtm = MainThreadMarker::new().expect("main thread");
-    let window = with_state(|s| s.window.clone());
-    window.makeKeyAndOrderFront(None);
-    #[allow(deprecated)]
-    NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
 }
 
 fn focus_active_webview() {

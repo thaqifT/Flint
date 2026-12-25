@@ -2,6 +2,12 @@
 
 pub const APP_NAME: &str = "Flint";
 
+/// Public project links used by the Help menu.
+pub const HELP_URL: &str = "https://github.com/thaqifT/Flint#readme";
+pub const SHORTCUTS_URL: &str = "https://github.com/thaqifT/Flint#keyboard-shortcuts";
+pub const RELEASES_URL: &str = "https://github.com/thaqifT/Flint/releases";
+pub const ISSUES_URL: &str = "https://github.com/thaqifT/Flint/issues";
+
 /// Height of the top row: traffic lights, glass tab chips and the `+` button.
 pub const TAB_BAR_HEIGHT: f64 = 40.0;
 /// Height of the second row: back/forward/reload and the address pill.

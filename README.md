@@ -94,10 +94,11 @@ cargo run --release
 | Action | Shortcut |
 | --- | --- |
 | Focus address bar | `⌘L` |
+| Open file | `⌘O` |
 | New / close tab | `⌘T` / `⌘W` |
 | Reopen closed tab | `⇧⌘T` |
 | Next / previous tab | `⌃Tab` / `⌃⇧Tab` |
-| Reload / stop | `⌘R` / `⌘.` |
+| Reload / force reload / stop | `⌘R` / `⌥⌘R` / `⌘.` |
 | Back / forward | `⌘[` / `⌘]` |
 | Find in page | `⌘F` |
 | Find next / previous | `⌘G` / `⇧⌘G` |

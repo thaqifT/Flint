@@ -9,6 +9,7 @@ use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThr
 use objc2_app_kit::{NSMenu, NSMenuDelegate, NSMenuItem, NSEventModifierFlags};
 use objc2_foundation::{NSString, NSObject};
 
+use crate::settings::{Appearance, TabLayout};
 use crate::util::nsstr;
 
 fn ns(s: &str) -> Retained<NSString> {
@@ -80,6 +81,8 @@ pub enum DynamicMenuKind {
     Forward,
     History,
     Bookmarks,
+    TabLayout,
+    Appearance,
 }
 
 struct DynamicMenuDelegateIvars {
@@ -226,6 +229,43 @@ fn rebuild_dynamic_menu(kind: DynamicMenuKind, target: &AnyObject, menu: &NSMenu
                 }
             }
         }
+        DynamicMenuKind::TabLayout => {
+            let current = crate::app::settings_snapshot().tab_layout;
+            for layout in TabLayout::ALL {
+                let title = match layout {
+                    TabLayout::Horizontal => "Horizontal Tabs",
+                    TabLayout::Left => "Sidebar on Left",
+                    TabLayout::Right => "Sidebar on Right",
+                };
+                let entry = item(
+                    mtm,
+                    title,
+                    Some(sel!(selectTabLayout:)),
+                    "",
+                    Mods::NONE,
+                    Some(target),
+                );
+                entry.setTag(layout.index() as isize);
+                entry.setState(if layout == current { 1 } else { 0 });
+                menu.addItem(&entry);
+            }
+        }
+        DynamicMenuKind::Appearance => {
+            let current = crate::app::settings_snapshot().appearance;
+            for appearance in Appearance::ALL {
+                let entry = item(
+                    mtm,
+                    appearance.display_name(),
+                    Some(sel!(selectAppearance:)),
+                    "",
+                    Mods::NONE,
+                    Some(target),
+                );
+                entry.setTag(appearance.index() as isize);
+                entry.setState(if appearance == current { 1 } else { 0 });
+                menu.addItem(&entry);
+            }
+        }
     }
 }
 
@@ -350,6 +390,14 @@ pub fn build_menu(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSMenu>
         Mods::CMD,
         Some(target),
     ));
+    file.addItem(&item(
+        mtm,
+        "Open File…",
+        Some(sel!(openFile:)),
+        "o",
+        Mods::CMD,
+        Some(target),
+    ));
     sep(mtm, &file);
     file.addItem(&item(
         mtm,
@@ -423,6 +471,14 @@ pub fn build_menu(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSMenu>
     ));
     view.addItem(&item(
         mtm,
+        "Force Reload",
+        Some(sel!(forceReload:)),
+        "r",
+        Mods::OPT_CMD,
+        Some(target),
+    ));
+    view.addItem(&item(
+        mtm,
         "Stop",
         Some(sel!(stopLoading:)),
         ".",
@@ -454,6 +510,9 @@ pub fn build_menu(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSMenu>
         Mods::CMD,
         Some(target),
     ));
+    sep(mtm, &view);
+    make_dynamic_submenu(mtm, &view, "Tab Layout", DynamicMenuKind::TabLayout, target);
+    make_dynamic_submenu(mtm, &view, "Appearance", DynamicMenuKind::Appearance, target);
     sep(mtm, &view);
     view.addItem(&item(
         mtm,
@@ -524,23 +583,6 @@ pub fn build_menu(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSMenu>
         Some(target),
     ));
     sep(mtm, &window);
-    window.addItem(&item(
-        mtm,
-        "Next Tab",
-        Some(sel!(nextTab:)),
-        "]",
-        Mods::SHIFT_CMD,
-        Some(target),
-    ));
-    window.addItem(&item(
-        mtm,
-        "Previous Tab",
-        Some(sel!(previousTab:)),
-        "[",
-        Mods::SHIFT_CMD,
-        Some(target),
-    ));
-    sep(mtm, &window);
 
     let tab_selectors: [Sel; 8] = [
         sel!(selectTab1:),
@@ -575,14 +617,6 @@ pub fn build_menu(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSMenu>
     sep(mtm, &window);
     window.addItem(&item(
         mtm,
-        "Cycle Through Windows",
-        Some(sel!(cycleWindows:)),
-        "`",
-        Mods::CMD,
-        Some(target),
-    ));
-    window.addItem(&item(
-        mtm,
         "Bring All to Front",
         Some(sel!(arrangeInFront:)),
         "",
@@ -594,16 +628,33 @@ pub fn build_menu(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSMenu>
     let help = submenu(mtm, &main, "Help");
     help.addItem(&item(
         mtm,
-        "About Flint",
-        Some(sel!(orderFrontStandardAboutPanel:)),
+        "Flint Help",
+        Some(sel!(openHelp:)),
         "",
         Mods::NONE,
-        None,
+        Some(target),
     ));
     help.addItem(&item(
         mtm,
-        "Make Flint Default Browser…",
-        Some(sel!(makeDefaultBrowser:)),
+        "Keyboard Shortcuts",
+        Some(sel!(openShortcuts:)),
+        "",
+        Mods::NONE,
+        Some(target),
+    ));
+    sep(mtm, &help);
+    help.addItem(&item(
+        mtm,
+        "Release Notes",
+        Some(sel!(openReleaseNotes:)),
+        "",
+        Mods::NONE,
+        Some(target),
+    ));
+    help.addItem(&item(
+        mtm,
+        "Report an Issue…",
+        Some(sel!(reportIssue:)),
         "",
         Mods::NONE,
         Some(target),
