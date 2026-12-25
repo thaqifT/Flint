@@ -11,10 +11,11 @@ use objc2::runtime::NSObjectProtocol;
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAccessibilityRadioButtonRole, NSAccessibilityRole, NSBezierPath, NSColor, NSCompositingOperation,
-    NSControl, NSEvent, NSFont,
+    NSControl, NSEvent, NSFont, NSGraphicsContext,
     NSGlassEffectContainerView, NSGlassEffectView, NSGlassEffectViewStyle, NSGradient,
-    NSGradientDrawingOptions, NSImage, NSImageView, NSLineBreakMode, NSSearchField, NSTextAlignment,
-    NSTextField, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow,
+    NSGradientDrawingOptions, NSImage, NSImageInterpolation, NSImageView, NSLineBreakMode,
+    NSSearchField, NSShadow, NSTextAlignment, NSTextField, NSTrackingArea, NSTrackingAreaOptions,
+    NSView, NSWindow,
 };
 use objc2_foundation::{
     ns_string, NSNumber, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
@@ -1774,6 +1775,16 @@ impl TabItemView {
 // bookmarks. No web view is needed for a blank tab.
 // ---------------------------------------------------------------------------
 
+const FAVORITE_CELL_W: f64 = 112.0;
+const FAVORITE_CELL_H: f64 = 98.0;
+const FAVORITE_GAP_X: f64 = 16.0;
+const FAVORITE_GAP_Y: f64 = 16.0;
+const FAVORITE_ICON_SIZE: f64 = 56.0;
+const FAVORITE_ICON_RADIUS: f64 = 14.0;
+const FAVORITE_ICON_TOP: f64 = 6.0;
+const FAVORITE_LABEL_GAP: f64 = 8.0;
+const FAVORITE_LABEL_H: f64 = 18.0;
+
 struct FavoriteTile {
     title: String,
     favicon: Option<Retained<NSImage>>,
@@ -1789,6 +1800,7 @@ pub struct StartPageIvars {
     subtitle_font: Retained<NSFont>,
     section_font: Retained<NSFont>,
     tile_font: Retained<NSFont>,
+    fallback_font: Retained<NSFont>,
     hint_font: Retained<NSFont>,
 }
 
@@ -1885,7 +1897,8 @@ impl StartPageView {
             title_font: NSFont::systemFontOfSize_weight(42.0, util::w_semibold()),
             subtitle_font: NSFont::systemFontOfSize_weight(13.5, util::w_regular()),
             section_font: NSFont::systemFontOfSize_weight(12.0, util::w_semibold()),
-            tile_font: NSFont::systemFontOfSize_weight(12.0, util::w_regular()),
+            tile_font: NSFont::systemFontOfSize_weight(12.5, util::w_medium()),
+            fallback_font: NSFont::systemFontOfSize_weight(23.0, util::w_semibold()),
             hint_font: NSFont::systemFontOfSize_weight(13.0, util::w_regular()),
         };
         let this = Self::alloc(mtm).set_ivars(ivars);
@@ -1971,11 +1984,6 @@ impl StartPageView {
         }
         let (_, _, _, _, tiles_top) = self.layout_metrics(width, height);
         let cols = n.min(4);
-        let tile_w = 104.0;
-        let tile_h = 94.0;
-        let gap = 12.0;
-        let grid_w = cols as f64 * tile_w + (cols as f64 - 1.0) * gap;
-        let origin_x = ((width - grid_w) / 2.0).floor().max(8.0);
         let mut rects = Vec::with_capacity(n);
         for i in 0..n {
             let row = i / cols;
@@ -1986,12 +1994,15 @@ impl StartPageView {
             } else {
                 cols
             };
-            let row_w = in_row as f64 * tile_w + (in_row as f64 - 1.0) * gap;
+            let row_w = in_row as f64 * FAVORITE_CELL_W
+                + (in_row as f64 - 1.0) * FAVORITE_GAP_X;
             let row_x = ((width - row_w) / 2.0).floor().max(8.0);
-            let _ = origin_x;
-            let x = row_x + col as f64 * (tile_w + gap);
-            let y = tiles_top + row as f64 * (tile_h + gap);
-            rects.push(NSRect::new(NSPoint::new(x, y), NSSize::new(tile_w, tile_h)));
+            let x = row_x + col as f64 * (FAVORITE_CELL_W + FAVORITE_GAP_X);
+            let y = tiles_top + row as f64 * (FAVORITE_CELL_H + FAVORITE_GAP_Y);
+            rects.push(NSRect::new(
+                NSPoint::new(x, y),
+                NSSize::new(FAVORITE_CELL_W, FAVORITE_CELL_H),
+            ));
         }
         *self.ivars().tile_rects.borrow_mut() = rects;
     }
@@ -2127,81 +2138,128 @@ impl StartPageView {
         for (i, tile) in tiles.iter().enumerate() {
             let Some(rect) = rects.get(i) else { break };
             let hovered = iv.hovered.get() == Some(i);
-            let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(*rect, 16.0, 16.0);
-            if hovered {
-                NSColor::controlAccentColor().colorWithAlphaComponent(0.16).setFill();
-            } else {
-                NSColor::controlBackgroundColor().colorWithAlphaComponent(0.62).setFill();
-            }
-            path.fill();
-            NSColor::separatorColor()
-                .colorWithAlphaComponent(if hovered { 0.25 } else { 0.45 })
-                .setStroke();
-            path.setLineWidth(1.0);
-            path.stroke();
+            self.draw_favorite_tile(*rect, tile, hovered);
+        }
+    }
 
-            let cx = rect.origin.x + rect.size.width / 2.0;
-            if let Some(favicon) = &tile.favicon {
-                let icon_size = 30.0;
-                let icon_rect = NSRect::new(
-                    NSPoint::new((cx - icon_size / 2.0).floor(), rect.origin.y + 16.0),
-                    NSSize::new(icon_size, icon_size),
-                );
-                favicon.drawInRect_fromRect_operation_fraction(
-                    icon_rect,
-                    NSRect::default(),
-                    NSCompositingOperation::SourceOver,
-                    1.0,
-                );
-            } else {
-                let circle_size = 32.0;
-                let circle_rect = NSRect::new(
-                    NSPoint::new((cx - circle_size / 2.0).floor(), rect.origin.y + 15.0),
-                    NSSize::new(circle_size, circle_size),
-                );
-                let circle =
-                    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(circle_rect, 16.0, 16.0);
-                NSColor::controlAccentColor().colorWithAlphaComponent(0.20).setFill();
-                circle.fill();
-                let letter = tile
-                    .title
-                    .chars()
-                    .find(|c| !c.is_whitespace())
-                    .map(|c| c.to_uppercase().collect::<String>())
-                    .unwrap_or_else(|| "?".to_string());
-                let letter_rect = util::optical_text_rect_y(
-                    circle_rect.origin.x,
-                    circle_rect.origin.y,
-                    circle_rect.size.width,
-                    circle_rect.size.height,
-                    &iv.section_font,
-                );
-                util::draw_text(
-                    &letter,
-                    letter_rect,
-                    &NSFont::systemFontOfSize_weight(15.0, util::w_semibold()),
-                    &NSColor::labelColor(),
-                    NSTextAlignment::Center,
-                    NSLineBreakMode::ByClipping,
-                );
-            }
+    /// Draw a favorite like a desktop app icon: a rounded-square favicon tile
+    /// with a soft shadow and its name centered underneath. No enclosing card.
+    fn draw_favorite_tile(&self, rect: NSRect, tile: &FavoriteTile, hovered: bool) {
+        let iv = self.ivars();
+        let icon_x = (rect.origin.x + (rect.size.width - FAVORITE_ICON_SIZE) / 2.0).floor();
+        let icon_rect = NSRect::new(
+            NSPoint::new(icon_x, rect.origin.y + FAVORITE_ICON_TOP),
+            NSSize::new(FAVORITE_ICON_SIZE, FAVORITE_ICON_SIZE),
+        );
 
-            let label_rect = util::optical_text_rect_y(
-                rect.origin.x + 6.0,
-                rect.origin.y + 56.0,
-                rect.size.width - 12.0,
-                20.0,
-                &iv.tile_font,
+        if hovered {
+            let plate = NSRect::new(
+                NSPoint::new(icon_rect.origin.x - 6.0, icon_rect.origin.y - 6.0),
+                NSSize::new(FAVORITE_ICON_SIZE + 12.0, FAVORITE_ICON_SIZE + 12.0),
+            );
+            NSColor::labelColor().colorWithAlphaComponent(0.06).setFill();
+            let plate_path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+                plate,
+                FAVORITE_ICON_RADIUS + 5.0,
+                FAVORITE_ICON_RADIUS + 5.0,
+            );
+            plate_path.fill();
+        }
+
+        let tile_path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+            icon_rect,
+            FAVORITE_ICON_RADIUS,
+            FAVORITE_ICON_RADIUS,
+        );
+
+        // Opaque system-colored underlay gives every favicon an app-icon
+        // silhouette and casts a soft desktop-style shadow.
+        NSGraphicsContext::saveGraphicsState_class();
+        let shadow = NSShadow::new();
+        shadow.setShadowOffset(NSSize::new(0.0, if hovered { -3.0 } else { -2.0 }));
+        shadow.setShadowBlurRadius(if hovered { 9.0 } else { 7.0 });
+        shadow.setShadowColor(Some(
+            &NSColor::blackColor()
+                .colorWithAlphaComponent(if hovered { 0.26 } else { 0.18 }),
+        ));
+        shadow.set();
+        NSColor::controlBackgroundColor().setFill();
+        tile_path.fill();
+        NSGraphicsContext::restoreGraphicsState_class();
+
+        if let Some(favicon) = &tile.favicon {
+            NSGraphicsContext::saveGraphicsState_class();
+            tile_path.addClip();
+            let interpolation = NSGraphicsContext::currentContext().map(|ctx| {
+                let previous = ctx.imageInterpolation();
+                ctx.setImageInterpolation(NSImageInterpolation::High);
+                (ctx, previous)
+            });
+            favicon.drawInRect_fromRect_operation_fraction(
+                icon_rect,
+                NSRect::default(),
+                NSCompositingOperation::SourceOver,
+                1.0,
+            );
+            if let Some((ctx, previous)) = interpolation {
+                ctx.setImageInterpolation(previous);
+            }
+            NSGraphicsContext::restoreGraphicsState_class();
+        } else {
+            NSColor::controlAccentColor().colorWithAlphaComponent(0.20).setFill();
+            tile_path.fill();
+            let letter = tile
+                .title
+                .chars()
+                .find(|c| !c.is_whitespace())
+                .map(|c| c.to_uppercase().collect::<String>())
+                .unwrap_or_else(|| "?".to_string());
+            let letter_rect = util::optical_text_rect_y(
+                icon_rect.origin.x,
+                icon_rect.origin.y,
+                FAVORITE_ICON_SIZE,
+                FAVORITE_ICON_SIZE,
+                &iv.fallback_font,
             );
             util::draw_text(
-                &tile.title,
-                label_rect,
-                &iv.tile_font,
+                &letter,
+                letter_rect,
+                &iv.fallback_font,
                 &NSColor::labelColor(),
                 NSTextAlignment::Center,
-                NSLineBreakMode::ByTruncatingTail,
+                NSLineBreakMode::ByClipping,
             );
         }
+
+        // Hairline edge keeps the tile crisp against both light and dark
+        // ambient backdrops.
+        let ring = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+            inset_rect(icon_rect, 0.5, 0.5),
+            FAVORITE_ICON_RADIUS - 0.5,
+            FAVORITE_ICON_RADIUS - 0.5,
+        );
+        NSColor::separatorColor()
+            .colorWithAlphaComponent(if hovered { 0.55 } else { 0.38 })
+            .setStroke();
+        ring.setLineWidth(0.75);
+        ring.stroke();
+
+        let label_top = icon_rect.origin.y + FAVORITE_ICON_SIZE + FAVORITE_LABEL_GAP;
+        let label_rect = util::optical_text_rect_y(
+            rect.origin.x + 2.0,
+            label_top,
+            (rect.size.width - 4.0).max(1.0),
+            FAVORITE_LABEL_H,
+            &iv.tile_font,
+        );
+        util::draw_text(
+            &tile.title,
+            label_rect,
+            &iv.tile_font,
+            &NSColor::labelColor(),
+            NSTextAlignment::Center,
+            NSLineBreakMode::ByTruncatingTail,
+        );
     }
 
     pub fn arrange(&self, width: f64, height: f64) {
