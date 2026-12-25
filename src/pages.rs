@@ -220,25 +220,25 @@ const ERROR_PAGE_CSS: &str = r#"
   html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
   body {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: center;
-    padding: 24px;
+    padding: clamp(104px, 26vh, 260px) 24px 32px;
     background: var(--bg);
     color: var(--text);
-    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     -webkit-text-size-adjust: 100%;
   }
   .error {
     width: 100%;
-    max-width: 420px;
+    max-width: 460px;
     text-align: left;
   }
   .mark {
     display: block;
-    width: 32px;
-    height: 32px;
-    margin: 0 0 18px;
+    width: 36px;
+    height: 36px;
+    margin: 0 0 20px;
     color: var(--icon);
     -webkit-user-select: none;
     user-select: none;
@@ -246,17 +246,17 @@ const ERROR_PAGE_CSS: &str = r#"
   h1 {
     margin: 0;
     color: var(--ink);
-    font-size: 23px;
+    font-size: 26px;
     font-weight: 600;
-    line-height: 1.25;
-    letter-spacing: -0.022em;
+    line-height: 1.24;
+    letter-spacing: -0.024em;
     overflow-wrap: anywhere;
     text-wrap: balance;
   }
   .reason {
-    margin: 8px 0 0;
+    margin: 9px 0 0;
     color: var(--text);
-    font-size: 14px;
+    font-size: 15px;
     line-height: 1.5;
     overflow-wrap: anywhere;
     display: -webkit-box;
@@ -265,10 +265,10 @@ const ERROR_PAGE_CSS: &str = r#"
     overflow: hidden;
   }
   .url {
-    margin: 10px 0 0;
+    margin: 11px 0 0;
     color: var(--url);
     font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.5;
     overflow-wrap: anywhere;
     display: -webkit-box;
@@ -276,19 +276,19 @@ const ERROR_PAGE_CSS: &str = r#"
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
-  .actions { margin-top: 20px; }
+  .actions { margin-top: 24px; }
   a.retry {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    height: 34px;
-    padding: 0 16px;
-    border-radius: 8px;
+    height: 38px;
+    padding: 0 18px;
+    border-radius: 9px;
     background: var(--button-bg);
     color: var(--button-text);
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
-    letter-spacing: -0.008em;
+    letter-spacing: -0.01em;
     text-decoration: none;
     -webkit-user-select: none;
     user-select: none;
@@ -330,16 +330,23 @@ const ERROR_PAGE_CSS: &str = r#"
     a.retry { transition: none; }
   }
   @media (max-width: 420px) {
-    body { padding: 20px; }
-    h1 { font-size: 21px; }
+    body {
+      padding-left: 20px;
+      padding-right: 20px;
+    }
+    h1 { font-size: 23px; }
   }
   @media (max-height: 360px) {
-    body { padding: 16px; }
-    .mark { width: 24px; height: 24px; margin-bottom: 12px; }
-    h1 { font-size: 20px; }
-    .reason { margin-top: 6px; font-size: 13px; }
-    .url { margin-top: 6px; font-size: 11.5px; }
-    .actions { margin-top: 14px; }
+    body {
+      padding-top: 32px;
+      padding-bottom: 20px;
+    }
+    .mark { width: 28px; height: 28px; margin-bottom: 14px; }
+    h1 { font-size: 21px; }
+    .reason { margin-top: 6px; font-size: 14px; }
+    .url { margin-top: 6px; font-size: 12px; }
+    .actions { margin-top: 16px; }
+    a.retry { height: 34px; font-size: 13px; }
   }
 "#;
 
@@ -464,15 +471,17 @@ mod tests {
         assert!(html.contains("overflow: hidden"));
         assert!(html.contains("overscroll-behavior: none"));
         assert!(html.contains("overflow-wrap: anywhere"));
-        assert!(html.contains("max-width: 420px"));
+        assert!(html.contains("align-items: flex-start"));
+        assert!(html.contains("padding: clamp(104px, 26vh, 260px) 24px 32px"));
+        assert!(html.contains("max-width: 460px"));
         assert!(!html.contains("grid"));
         // Flint's own fractured-spark mark, not a third-party broken-page glyph.
         assert!(html.contains("id=\"flint-spark\""));
         assert!(html.contains("id=\"flint-break\""));
         assert!(html.contains("use href=\"#flint-spark\""));
         // Native, restrained palette and type scale; no Chrome-style error-page cues.
-        assert!(html.contains("height: 34px"));
-        assert!(html.contains("font-size: 23px"));
+        assert!(html.contains("height: 38px"));
+        assert!(html.contains("font-size: 26px"));
         assert!(!html.contains("This site can’t be reached"));
         assert!(!html.contains("ERR_"));
         assert!(!html.contains("Try:"));
