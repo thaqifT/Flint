@@ -1810,6 +1810,9 @@ const START_TOP_PAD_MAX: f64 = 58.0;
 const START_TOP_PAD_MIN: f64 = 16.0;
 const START_TOP_PAD_RATIO: f64 = 58.0 / 818.0;
 const START_SPARK_SIZE: f64 = 15.0;
+// Flat canvas tones sampled from the approved light/dark swatches (Display P3).
+const START_CANVAS_LIGHT_P3: (f64, f64, f64) = (245.0, 246.0, 248.0);
+const START_CANVAS_DARK_P3: (f64, f64, f64) = (21.0, 24.0, 31.0);
 
 struct FavoriteTile {
     title: String,
@@ -2706,19 +2709,19 @@ impl StartPageView {
             return;
         }
         let dark = util::is_dark_appearance(self);
-        // Flat, quiet canvas so the favorites read like a native list. The
-        // charcoal-navy dark tone matches the rest of Flint's chrome while the
-        // light appearance follows the system window background.
-        let base = if dark {
-            NSColor::colorWithDisplayP3Red_green_blue_alpha(
-                17.0 / 255.0,
-                19.0 / 255.0,
-                26.0 / 255.0,
-                1.0,
-            )
+        // Flat, quiet canvas so the favorites read like a native list, using
+        // the approved light and dark tones in the native Display P3 gamut.
+        let (r, g, b) = if dark {
+            START_CANVAS_DARK_P3
         } else {
-            NSColor::windowBackgroundColor()
+            START_CANVAS_LIGHT_P3
         };
+        let base = NSColor::colorWithDisplayP3Red_green_blue_alpha(
+            r / 255.0,
+            g / 255.0,
+            b / 255.0,
+            1.0,
+        );
         base.setFill();
         NSBezierPath::bezierPathWithRect(bounds).fill();
     }
