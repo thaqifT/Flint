@@ -27,6 +27,7 @@ use crate::bookmarks::Bookmark;
 use crate::fx::{
     FxStyle, LiquidButton, LiquidFxView, Spring, SpringRect, MOTION_OMEGA, MOTION_ZETA,
 };
+use crate::pagetint::{self, TintSeed};
 use crate::util;
 
 // ---------------------------------------------------------------------------
@@ -173,6 +174,9 @@ impl SidebarBackdropView {
 pub struct HeaderBackdropIvars {
     progress: Cell<f64>,
     loading: Cell<bool>,
+    /// Representative tint of the active page; `None` paints the neutral bed
+    /// used for grayscale/unknown pages and error pages.
+    page_tint: Cell<Option<TintSeed>>,
 }
 
 impl Default for HeaderBackdropIvars {
@@ -180,6 +184,7 @@ impl Default for HeaderBackdropIvars {
         Self {
             progress: Cell::new(0.0),
             loading: Cell::new(false),
+            page_tint: Cell::new(None),
         }
     }
 }
@@ -238,6 +243,16 @@ impl HeaderBackdropView {
         }
     }
 
+    /// Point the ambient header gradient at the active page's representative
+    /// color. `None` selects the quiet neutral sheen.
+    pub fn set_page_tint(&self, tint: Option<TintSeed>) {
+        let iv = self.ivars();
+        if iv.page_tint.get() != tint {
+            iv.page_tint.set(tint);
+            self.setNeedsDisplay(true);
+        }
+    }
+
     fn draw_scrim(&self) {
         let iv = self.ivars();
         let bounds = self.bounds();
@@ -253,6 +268,7 @@ impl HeaderBackdropView {
         NSBezierPath::bezierPathWithRect(bounds).addClip();
 
         let bg = NSColor::windowBackgroundColor();
+        let dark = util::is_dark_appearance(self);
         let reduce_transparency = util::reduce_transparency();
 
         if reduce_transparency {
@@ -262,12 +278,13 @@ impl HeaderBackdropView {
             NSBezierPath::bezierPathWithRect(bounds).fill();
         } else {
             // Ambient glass bed: a light adaptive wash plus broad, low-alpha
-            // color fields. Native glass samples this bed (and live page
-            // pixels when content scrolls underneath), so surfaces show real
-            // transparency and refraction even at scroll-top over a flat page.
-            // The wash stays strong enough to keep traffic lights and toolbar
-            // symbols legible; the color fields are deliberately diffuse so
-            // they tint the glass rather than reading as a decorative bar.
+            // color fields seeded by the active page. Native glass samples this
+            // bed (and live page pixels when content scrolls underneath), so
+            // surfaces show real transparency and refraction even at scroll-top
+            // over a flat page. The wash stays strong enough to keep traffic
+            // lights and toolbar symbols legible; the color fields are
+            // deliberately diffuse so they tint the glass rather than reading
+            // as a decorative bar.
             let w = bounds.size.width;
             let h = bounds.size.height;
             // The wash stays strong enough over arbitrary content (a white
@@ -275,7 +292,7 @@ impl HeaderBackdropView {
             // labelColor/secondaryLabel text keeps readable contrast, while
             // the remaining transparency, ambient lobes and live page underlap
             // give the native glass surfaces color and refraction to sample.
-            let (top_alpha, bottom_alpha) = if util::is_dark_appearance(self) {
+            let (top_alpha, bottom_alpha) = if dark {
                 (0.82, 0.80)
             } else {
                 (0.62, 0.56)
@@ -293,17 +310,20 @@ impl HeaderBackdropView {
             }
 
             let reach = w.max(360.0);
-            let lobes = [
-                (0.14, 0.02, 0.44, NSColor::systemBlueColor(), 0.14_f64),
-                (0.52, 0.18, 0.40, NSColor::systemPurpleColor(), 0.11),
-                (0.84, 0.06, 0.38, NSColor::systemTealColor(), 0.12),
-                (0.99, 0.52, 0.26, NSColor::systemPinkColor(), 0.06),
+            let geometry = [
+                (0.14, 0.02, 0.44),
+                (0.52, 0.18, 0.40),
+                (0.84, 0.06, 0.38),
+                (0.99, 0.52, 0.26),
             ];
-            for (fx, fy, radius_factor, color, alpha) in lobes {
-                let start = color.colorWithAlphaComponent(alpha);
+            let palette = pagetint::header_palette(iv.page_tint.get(), dark);
+            for (lobe, (fx, fy, radius_factor)) in palette.into_iter().zip(geometry) {
+                let color = NSColor::colorWithSRGBRed_green_blue_alpha(
+                    lobe.r, lobe.g, lobe.b, lobe.alpha,
+                );
                 let end = color.colorWithAlphaComponent(0.0);
                 if let Some(g) =
-                    NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &start, &end)
+                    NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &color, &end)
                 {
                     let center = NSPoint::new(bounds.origin.x + w * fx, bounds.origin.y + h * fy);
                     g.drawFromCenter_radius_toCenter_radius_options(

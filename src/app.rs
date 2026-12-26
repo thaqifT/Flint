@@ -30,8 +30,8 @@ use objc2_foundation::{
 use objc2_web_kit::{
     WKBackForwardListItem, WKContentRuleList, WKDownload, WKFindConfiguration, WKFindResult,
     WKFullscreenState,
-    WKInactiveSchedulingPolicy, WKNavigationAction, WKUserContentController, WKUserScript,
-    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKInactiveSchedulingPolicy, WKNavigationAction, WKSnapshotConfiguration, WKUserContentController,
+    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
 use crate::address;
@@ -48,6 +48,7 @@ use crate::favicon::{self, FaviconCache};
 use crate::fx::{FxStyle, LiquidFxView, SpringRect, MOTION_OMEGA, MOTION_ZETA};
 use crate::history::{self, HistoryEntry};
 use crate::pages;
+use crate::pagetint::{self, TintSeed, TintTracker};
 use crate::session::{self, ClosedStack, ClosedTab, Session, SessionTab};
 use crate::settings::{self, Settings, TabLayout};
 use crate::util::{self, nsstr};
@@ -73,6 +74,9 @@ pub struct Tab {
     pending_url: Option<String>,
     /// Restored session tab whose web view is created lazily on activation.
     deferred: bool,
+    /// Representative page color for the adaptive header gradient, cached per
+    /// tab and guarded against stale async samples.
+    tint: TintTracker,
 }
 
 impl Tab {
@@ -89,6 +93,7 @@ impl Tab {
             zoom: 1.0,
             pending_url: None,
             deferred: false,
+            tint: TintTracker::default(),
         }
     }
 
@@ -105,6 +110,7 @@ impl Tab {
             zoom: t.zoom,
             pending_url: None,
             deferred: !t.url.is_empty(),
+            tint: TintTracker::default(),
         }
     }
 
@@ -117,6 +123,19 @@ impl Tab {
             "New Tab".to_string()
         }
     }
+}
+
+/// Tint the header should display for a tab: the native start page keeps its
+/// quiet cool tone, web pages use their sampled color (neutral while unknown),
+/// and error pages stay neutral.
+fn header_tint_for_tab(tab: &Tab) -> Option<TintSeed> {
+    if tab.error_page {
+        return None;
+    }
+    if tab.webview.is_none() {
+        return Some(pagetint::START_PAGE_TINT);
+    }
+    tab.tint.seed
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2557,6 +2576,8 @@ fn refresh_chrome_inner(s: &mut AppState, force_address: bool) {
     if s.tabs.is_empty() {
         return;
     }
+    let header_tint = header_tint_for_tab(&s.tabs[s.active]);
+    s.header_backdrop.set_page_tint(header_tint);
     let (back_enabled, forward_enabled, loading, progress, tab_url, title) = {
         let tab = &s.tabs[s.active];
         (
@@ -2743,6 +2764,9 @@ fn navigate_active(url: String) {
                 let active = s.active;
                 let zoom = if let Some(tab) = s.tabs.get_mut(active) {
                     tab.webview = Some(wv.clone());
+                    if tab.tint.seed.is_none() {
+                        tab.tint.seed = Some(pagetint::START_PAGE_TINT);
+                    }
                     tab.zoom
                 } else {
                     1.0
@@ -2814,6 +2838,7 @@ fn show_error_page_on_active(url: &str, detail: &str) {
             tab.progress = 0.0;
             tab.pending_url = None;
             tab.title.clear();
+            tab.tint.reset_neutral();
             tab.can_go_back = tab
                 .webview
                 .as_ref()
@@ -3196,6 +3221,7 @@ pub fn activate_tab(index: usize, focus_content: bool) {
     } else {
         refresh_chrome(true);
     }
+    request_page_tint_for_active_tab();
     if focus_content {
         focus_active_webview();
     } else {
@@ -3833,6 +3859,7 @@ pub fn on_nav_start(web_view: &WKWebView) {
         if tab.progress < 0.08 {
             tab.progress = 0.08;
         }
+        tab.tint.invalidate();
         active = index == s.active;
     });
     if active {
@@ -3939,6 +3966,14 @@ pub fn on_nav_finish(web_view: &WKWebView) {
         }
     });
     refresh_chrome(false);
+    let active_tint_url = with_state(|s| {
+        find_tab_index(s, web_view)
+            .filter(|&index| index == s.active)
+            .map(|index| s.tabs[index].url.clone())
+    });
+    if let Some(url) = active_tint_url {
+        request_page_tint(web_view, &url);
+    }
     if let Some((page_url, host)) = favicon_request {
         if with_state(|s| s.favicon_cache.peek(&host).is_none()) {
             request_favicon_for_page(web_view, &page_url, &host);
@@ -3962,6 +3997,7 @@ pub fn on_nav_fail(web_view: &WKWebView, error: &objc2_foundation::NSError) {
     // committed page and restore its chrome state instead of replacing the
     // tab with an error page.
     if error.domain().to_string() == "WebKitErrorDomain" && error.code() == 102 {
+        let mut restored_tint_url: Option<String> = None;
         with_state_mut(|s| {
             let Some(index) = find_tab_index(s, web_view) else {
                 return;
@@ -3989,8 +4025,14 @@ pub fn on_nav_fail(web_view: &WKWebView, error: &objc2_foundation::NSError) {
             }
             tab.can_go_back = unsafe { web_view.canGoBack() };
             tab.can_go_forward = unsafe { web_view.canGoForward() };
+            if index == s.active && !tab.url.is_empty() {
+                restored_tint_url = Some(tab.url.clone());
+            }
         });
         refresh_chrome(false);
+        if let Some(url) = restored_tint_url {
+            request_page_tint(web_view, &url);
+        }
         return;
     }
     let detail = error.localizedDescription().to_string();
@@ -4022,6 +4064,7 @@ pub fn on_nav_fail(web_view: &WKWebView, error: &objc2_foundation::NSError) {
         tab.progress = 0.0;
         tab.pending_url = None;
         tab.title.clear();
+        tab.tint.reset_neutral();
         tab.can_go_back = unsafe { web_view.canGoBack() };
         tab.can_go_forward = unsafe { web_view.canGoForward() };
         if let Some(wv) = tab.webview.clone() {
@@ -4096,6 +4139,7 @@ pub fn on_create_webview(
 
     let mut tab = Tab::blank();
     tab.webview = Some(webview.clone());
+    tab.tint.seed = Some(pagetint::START_PAGE_TINT);
     tab.url = url.clone();
     tab.pending_url = if url.is_empty() {
         None
@@ -4191,7 +4235,7 @@ pub fn on_webview_kvo(web_view: &WKWebView, key_path: &str) {
         let mut changed = false;
         let tab = &mut s.tabs[index];
         if tab.error_page {
-            return Some((active, false));
+            return Some((active, false, false));
         }
         if !title.is_empty() && title != "about:blank" && tab.title != title {
             tab.title = title.clone();
@@ -4250,16 +4294,164 @@ pub fn on_webview_kvo(web_view: &WKWebView, key_path: &str) {
                 favicon_request = Some((tab_url.clone(), host));
             }
         }
-        Some((active, changed))
+        Some((active, changed, navigation_changed))
     });
 
-    if let Some((true, true)) = outcome {
-        refresh_chrome(false);
+    if let Some((true, changed, navigation_changed)) = outcome {
+        if changed {
+            refresh_chrome(false);
+        }
+        // A same-document route change (pushState/replaceState) is the only
+        // tint trigger reported here; full loads are sampled on finish, and
+        // transient URL/progress KVO changes must not capture a half-born page.
+        if navigation_changed {
+            let active_url = with_state(|s| {
+                s.tabs
+                    .get(s.active)
+                    .map(|tab| tab.url.clone())
+                    .unwrap_or_default()
+            });
+            if !active_url.is_empty() {
+                request_page_tint(web_view, &active_url);
+            }
+        }
     }
     if let Some((page_url, host)) = favicon_request {
         if with_state(|s| s.favicon_cache.peek(&host).is_none()) {
             request_favicon_for_page(web_view, &page_url, &host);
         }
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Adaptive header tint sampling
+// ---------------------------------------------------------------------------
+
+/// Sample the active tab's visible page if its current URL has not been
+/// sampled yet. Used when switching to a tab that finished loading in the
+/// background.
+fn request_page_tint_for_active_tab() {
+    let info = with_state(|s| {
+        let tab = s.tabs.get(s.active)?;
+        if tab.error_page || tab.loading || !tab.tint.needs_sample(&tab.url) {
+            return None;
+        }
+        let webview = tab.webview.clone()?;
+        Some((webview, tab.url.clone()))
+    });
+    if let Some((webview, url)) = info {
+        request_page_tint(&webview, &url);
+    }
+}
+
+fn apply_page_tint_result(web_view: &WKWebView, seq: u64, seed: Option<TintSeed>) {
+    let updated_active: Option<bool> = with_state_mut(|s| {
+        let index = find_tab_index(s, web_view)?;
+        let tab = &mut s.tabs[index];
+        if tab.error_page {
+            return None;
+        }
+        if !tab.tint.finish(seq, seed) {
+            return None;
+        }
+        util::debug_log(format!(
+            "page_tint url={} hue={:?} saturation={:?}",
+            tab.url,
+            seed.map(|seed| seed.hue),
+            seed.map(|seed| seed.saturation),
+        ));
+        Some(index == s.active)
+    });
+    if updated_active == Some(true) {
+        refresh_chrome(false);
+    }
+}
+
+/// Fallback when the visible page snapshot has no chromatic pixels: read the
+/// site's declared theme color and computed root/body background colors.
+fn request_page_tint_from_dom(webview: Retained<RustiWebView>, seq: u64) {
+    let webview_for_result = webview.clone();
+    let handler: RcBlock<dyn Fn(*mut AnyObject, *mut NSError)> =
+        RcBlock::new(move |result: *mut AnyObject, _error: *mut NSError| {
+            let raw = if result.is_null() {
+                String::new()
+            } else {
+                unsafe { &*result }
+                    .downcast_ref::<NSString>()
+                    .map(|s| s.to_string())
+                    .unwrap_or_default()
+            };
+            let seed = pagetint::tint_from_css_list(&raw);
+            apply_page_tint_result(&webview_for_result, seq, seed);
+        });
+    unsafe {
+        webview.evaluateJavaScript_completionHandler(
+            &nsstr(pagetint::PAGE_COLOR_PROBE_JS),
+            Some(&handler),
+        );
+    }
+}
+
+/// Start an async tint sample for the active, loaded tab. The snapshot covers
+/// the upper portion of the visible page; when it has no usable color, a
+/// short DOM probe runs before settling on the neutral header.
+fn request_page_tint(web_view: &WKWebView, url: &str) {
+    let request = with_state_mut(|s| {
+        let index = find_tab_index(s, web_view)?;
+        if index != s.active {
+            return None;
+        }
+        let tab = &mut s.tabs[index];
+        if tab.error_page || tab.loading {
+            return None;
+        }
+        let seq = tab.tint.begin(url)?;
+        let webview = tab.webview.clone()?;
+        Some((webview, seq))
+    });
+    let Some((webview, seq)) = request else {
+        return;
+    };
+
+    let bounds = web_view.bounds();
+    if bounds.size.width <= 1.0 || bounds.size.height <= 1.0 {
+        request_page_tint_from_dom(webview, seq);
+        return;
+    }
+
+    let mtm = MainThreadMarker::new().expect("main thread");
+    let sample_height = (bounds.size.height * 0.58).clamp(1.0, bounds.size.height);
+    let sample_y = if web_view.isFlipped() {
+        bounds.origin.y
+    } else {
+        bounds.origin.y + bounds.size.height - sample_height
+    };
+    let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+    unsafe {
+        config.setRect(NSRect::new(
+            NSPoint::new(bounds.origin.x, sample_y),
+            NSSize::new(bounds.size.width, sample_height),
+        ));
+        let snapshot_width = NSNumber::new_f64(160.0);
+        config.setSnapshotWidth(Some(&snapshot_width));
+    }
+    let handler: RcBlock<dyn Fn(*mut NSImage, *mut NSError)> =
+        RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
+            let seed = if image.is_null() {
+                None
+            } else {
+                unsafe { pagetint::tint_from_nsimage(&*image) }
+            };
+            if let Some(seed) = seed {
+                apply_page_tint_result(&webview, seq, Some(seed));
+            } else {
+                util::debug_log("page_tint snapshot had no usable color; probing DOM");
+                request_page_tint_from_dom(webview.clone(), seq);
+            }
+        });
+    unsafe {
+        web_view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &handler);
     }
 }
 
