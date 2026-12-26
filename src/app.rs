@@ -3540,7 +3540,7 @@ fn live_address_text(field: &AddressField) -> String {
 }
 
 /// While the address bar is empty on a blank tab with favorites, Tab steps
-/// into the favorites grid (Shift-Tab starts at the last favorite). Any typed
+/// into the favorites list (Shift-Tab starts at the last favorite). Any typed
 /// text or active suggestion overlay keeps the field's normal Tab behavior.
 fn enter_start_page_favorites(forward: bool) -> bool {
     let (available, start_page) = with_state(|s| {

@@ -153,6 +153,34 @@ pub fn host_of(url: &str) -> String {
     host.strip_prefix("www.").unwrap_or(host).to_string()
 }
 
+/// Host plus explicit port for the favorites list's secondary detail.
+/// `localhost:port` bookmarks collapse to the port alone since the bookmark
+/// title already names the local host.
+pub fn host_detail(url: &str) -> String {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return String::new();
+    }
+    let host = host_of(url);
+    if host.is_empty() {
+        return host;
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host_port = auth.rsplit('@').next().unwrap_or(auth);
+    let port = host_port
+        .rsplit_once(':')
+        .map(|(_, port)| port)
+        .filter(|port| !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()));
+    match (host.as_str(), port) {
+        ("localhost", Some(port)) => format!(":{port}"),
+        (_, Some(port)) => format!("{host}:{port}"),
+        _ => host,
+    }
+}
+
 /// Rank history entries against an address-bar query. Every whitespace token
 /// must match either the title or URL; title/domain prefix matches win.
 pub fn search(entries: &[HistoryEntry], query: &str, limit: usize) -> Vec<HistoryEntry> {
@@ -266,5 +294,24 @@ mod tests {
     fn host_extraction_strips_www_and_port() {
         assert_eq!(host_of("https://www.example.com:8443/x"), "example.com");
         assert_eq!(host_of("http://localhost:3000/"), "localhost");
+    }
+
+    #[test]
+    fn host_detail_keeps_ports_and_formats_localhost() {
+        assert_eq!(host_detail("https://www.github.com/foo"), "github.com");
+        assert_eq!(host_detail("https://linear.app"), "linear.app");
+        assert_eq!(
+            host_detail("https://www.example.com:8443/x"),
+            "example.com:8443"
+        );
+        assert_eq!(host_detail("http://localhost:56383/"), ":56383");
+        assert_eq!(host_detail("http://localhost/"), "localhost");
+        assert_eq!(
+            host_detail("http://dev.localhost:8765/"),
+            "dev.localhost:8765"
+        );
+        assert_eq!(host_detail("http://user@localhost:8765/x"), ":8765");
+        assert_eq!(host_detail("https://example.com:notaport/"), "example.com");
+        assert_eq!(host_detail("about:blank"), "");
     }
 }
