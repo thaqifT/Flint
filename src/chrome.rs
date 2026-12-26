@@ -1,5 +1,5 @@
 //! Custom-drawn native views that make up Rusti's Liquid Glass chrome:
-//! the adaptive ambient glass bed and progress line, the glass container hosting
+//! the header overlay with its progress line, the glass container hosting
 //! the floating controls, the focus ring around the glass address pill, the
 //! tab strip with glass tab chips, and the native start page shown for empty
 //! tabs.
@@ -27,7 +27,6 @@ use crate::bookmarks::Bookmark;
 use crate::fx::{
     FxStyle, LiquidButton, LiquidFxView, Spring, SpringRect, MOTION_OMEGA, MOTION_ZETA,
 };
-use crate::pagetint::{self, TintSeed};
 use crate::util;
 
 // ---------------------------------------------------------------------------
@@ -140,7 +139,7 @@ impl SidebarBackdropView {
         NSColor::windowBackgroundColor().setFill();
         NSBezierPath::bezierPathWithRect(bounds).fill();
         if !util::reduce_transparency() {
-            // Quiet vertical tint that echoes the header's ambient color fields.
+            // Quiet vertical accent wash for depth.
             let top = NSColor::controlAccentColor().colorWithAlphaComponent(0.06);
             let bottom = NSColor::controlAccentColor().colorWithAlphaComponent(0.0);
             if let Some(g) =
@@ -165,26 +164,23 @@ impl SidebarBackdropView {
 }
 
 // ---------------------------------------------------------------------------
-// HeaderBackdropView: plain (non-blur) view behind the glass container that
-// paints the adaptive header scrim and the loading progress line. It must be a
+// HeaderOverlayView: transparent view above the frosted header material and
+// below the glass controls. It draws the loading progress line and, when
+// Reduce Transparency is enabled, an opaque fallback plate. It must be a
 // regular NSView: NSGlassEffectContainerView manages its own layer and does
 // not call a subclass drawRect:.
 // ---------------------------------------------------------------------------
 
-pub struct HeaderBackdropIvars {
+pub struct HeaderOverlayIvars {
     progress: Cell<f64>,
     loading: Cell<bool>,
-    /// Representative tint of the active page; `None` paints the neutral bed
-    /// used for grayscale/unknown pages and error pages.
-    page_tint: Cell<Option<TintSeed>>,
 }
 
-impl Default for HeaderBackdropIvars {
+impl Default for HeaderOverlayIvars {
     fn default() -> Self {
         Self {
             progress: Cell::new(0.0),
             loading: Cell::new(false),
-            page_tint: Cell::new(None),
         }
     }
 }
@@ -192,10 +188,10 @@ impl Default for HeaderBackdropIvars {
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = HeaderBackdropIvars]
-    pub struct HeaderBackdropView;
+    #[ivars = HeaderOverlayIvars]
+    pub struct HeaderOverlayView;
 
-    impl HeaderBackdropView {
+    impl HeaderOverlayView {
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
@@ -208,7 +204,7 @@ define_class!(
 
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty_rect: NSRect) {
-            self.draw_scrim();
+            self.draw_overlay();
         }
 
         #[unsafe(method(viewDidChangeEffectiveAppearance))]
@@ -218,12 +214,12 @@ define_class!(
         }
     }
 
-    unsafe impl NSObjectProtocol for HeaderBackdropView {}
+    unsafe impl NSObjectProtocol for HeaderOverlayView {}
 );
 
-impl HeaderBackdropView {
+impl HeaderOverlayView {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(HeaderBackdropIvars::default());
+        let this = Self::alloc(mtm).set_ivars(HeaderOverlayIvars::default());
         unsafe {
             msg_send![
                 super(this),
@@ -243,101 +239,19 @@ impl HeaderBackdropView {
         }
     }
 
-    /// Point the ambient header gradient at the active page's representative
-    /// color. `None` selects the quiet neutral sheen.
-    pub fn set_page_tint(&self, tint: Option<TintSeed>) {
-        let iv = self.ivars();
-        if iv.page_tint.get() != tint {
-            iv.page_tint.set(tint);
-            self.setNeedsDisplay(true);
-        }
-    }
-
-    fn draw_scrim(&self) {
+    fn draw_overlay(&self) {
         let iv = self.ivars();
         let bounds = self.bounds();
         if bounds.size.width <= 0.0 || bounds.size.height <= 0.0 {
             return;
         }
 
-        // Layer-backed siblings do not guarantee AppKit clipping here, and the
-        // radial glass lobes extend well past the short header. Clip explicitly
-        // so the ambient tint stays under the header instead of bleeding down
-        // into page content.
-        NSGraphicsContext::saveGraphicsState_class();
-        NSBezierPath::bezierPathWithRect(bounds).addClip();
-
-        let bg = NSColor::windowBackgroundColor();
-        let dark = util::is_dark_appearance(self);
-        let reduce_transparency = util::reduce_transparency();
-
-        if reduce_transparency {
+        if util::reduce_transparency() {
             // Solid fallback: the page must not show through, and glass falls
             // back to a static material above this opaque header plate.
-            bg.setFill();
+            NSColor::windowBackgroundColor().setFill();
             NSBezierPath::bezierPathWithRect(bounds).fill();
-        } else {
-            // Ambient glass bed: a light adaptive wash plus broad, low-alpha
-            // color fields seeded by the active page. Native glass samples this
-            // bed (and live page pixels when content scrolls underneath), so
-            // surfaces show real transparency and refraction even at scroll-top
-            // over a flat page. The wash stays strong enough to keep traffic
-            // lights and toolbar symbols legible; the color fields are
-            // deliberately diffuse so they tint the glass rather than reading
-            // as a decorative bar.
-            let w = bounds.size.width;
-            let h = bounds.size.height;
-            // The wash stays strong enough over arbitrary content (a white
-            // page under dark chrome, a vivid rainbow under light chrome) that
-            // labelColor/secondaryLabel text keeps readable contrast, while
-            // the remaining transparency, ambient lobes and live page underlap
-            // give the native glass surfaces color and refraction to sample.
-            let (top_alpha, bottom_alpha) = if dark {
-                (0.82, 0.80)
-            } else {
-                (0.62, 0.56)
-            };
-            let top = bg.colorWithAlphaComponent(top_alpha);
-            let bottom = bg.colorWithAlphaComponent(bottom_alpha);
-            if let Some(wash) =
-                NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &top, &bottom)
-            {
-                wash.drawFromPoint_toPoint_options(
-                    NSPoint::new(bounds.origin.x, bounds.origin.y),
-                    NSPoint::new(bounds.origin.x, bounds.origin.y + h),
-                    NSGradientDrawingOptions(0),
-                );
-            }
-
-            let reach = w.max(360.0);
-            let geometry = [
-                (0.14, 0.02, 0.44),
-                (0.52, 0.18, 0.40),
-                (0.84, 0.06, 0.38),
-                (0.99, 0.52, 0.26),
-            ];
-            let palette = pagetint::header_palette(iv.page_tint.get(), dark);
-            for (lobe, (fx, fy, radius_factor)) in palette.into_iter().zip(geometry) {
-                let color = NSColor::colorWithSRGBRed_green_blue_alpha(
-                    lobe.r, lobe.g, lobe.b, lobe.alpha,
-                );
-                let end = color.colorWithAlphaComponent(0.0);
-                if let Some(g) =
-                    NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &color, &end)
-                {
-                    let center = NSPoint::new(bounds.origin.x + w * fx, bounds.origin.y + h * fy);
-                    g.drawFromCenter_radius_toCenter_radius_options(
-                        center,
-                        0.0,
-                        center,
-                        reach * radius_factor,
-                        NSGradientDrawingOptions(0),
-                    );
-                }
-            }
         }
-
-        NSGraphicsContext::restoreGraphicsState_class();
 
         // Loading progress line along the bottom edge of the header, drawn on
         // top of everything so the accent stays crisp.
@@ -358,8 +272,8 @@ impl HeaderBackdropView {
 
 // ---------------------------------------------------------------------------
 // ChromeViewIvars + tab strip geometry live below. ChromeView is the Liquid
-// Glass container spanning the header; the scrim/progress backdrop is a
-// separate HeaderBackdropView sibling behind it.
+// Glass container spanning the header; the frosted material and progress
+// overlay are siblings behind it.
 // ---------------------------------------------------------------------------
 
 pub struct ChromeViewIvars {
@@ -1377,7 +1291,7 @@ impl TabLabelView {
             );
         }
         // Opaque semantic text colors keep tab titles >= 4.5:1 over the
-        // ambient bed and under the glass; active state reads through weight,
+        // frosted header and under the glass; active state reads through weight,
         // the tinted glass plate and the close affordance.
         let color = if active {
             NSColor::textColor()
